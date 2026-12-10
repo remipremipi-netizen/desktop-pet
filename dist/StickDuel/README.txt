@@ -1,4 +1,4 @@
-STICK DUEL v2.8 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.9 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -24,7 +24,7 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Cuồng Phong Lốc (lốc xoáy hất tung) - Thiên Thạch Quyền (bay lên rồi lao xuống nổ)
   Xích Ảnh Trói (xích kéo đối thủ lại rồi hất) - Bát Phương Thuấn Sát (8 đòn chớp nhoáng)
   Cự Thủ Ấn (bàn tay khổng lồ đè xuống) - Bộc Phát Khí (hào quang: nhanh + mạnh hơn)
-  Hắc Động (hút đối thủ rồi nổ) - Phi Bích Cước (chạy leo tường rồi đạp lao xuống)
+  Hắc Động (hút đối thủ rồi nổ) - Phi Bích Cước (đạp khí bước lên cao rồi bổ nhào xuống)
   Phản Kích Thức (đỡ thế, bị đánh thì thuấn ra sau lưng đá trả)
   Thiên Lôi Giáng (3 tia sét đánh xuống chỗ đối thủ, có vạch báo trước)
   Phong Nhận Liên Trảm (3 lưỡi gió) - Thủy Long Ba (sóng nước cuốn đi)
@@ -40,10 +40,17 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
 Trí tuệ (MỚI):
 - Hỏa Phong thích áp sát, dồn đòn; Lam Vũ thích giữ khoảng cách, bắn chiêu, đỡ nhiều.
 - Thấy đạn bay tới thì nhảy qua hoặc giơ tay gạt; thấy vạch sét / bóng bàn tay / hố đen thì chạy khỏi.
-- Đối thủ tụ chiêu, đánh hụt, bị đóng băng hay đang leo tường: lao vào trừng phạt ngay.
+- Đối thủ tụ chiêu, đánh hụt, bị đóng băng hay đang đạp khí lên cao: lao vào trừng phạt ngay.
 - Chọn chiêu theo tình huống: đối thủ có khiên thì vòng ra sau / tóm / đánh từ trên xuống,
   đang thủ phản kích thì lùi chờ, bị hạ thì tranh thủ cường hoá, máu thấp thì lùi hồi khí.
 - Hất tung đối thủ rồi bay theo đá tiếp; không lặp mãi một chiêu.
+
+Góc máy điện ảnh (v2.9):
+- Kết liễu: quay chậm ~2 giây, nét bút lông lớn chém ngang, vòng tròn thiền vẽ phía sau,
+  mực tung toé loang trên mặt đất, màn hình nứt vỡ như kính rồi mờ dần.
+- Đòn lớn, đỡ gạt đúng lúc, hồi quang: quay chậm ngắn; đòn nặng văng giọt mực.
+- Rung cửa sổ: trúng đòn nặng khi đứng trên cửa sổ thì cửa sổ đó rung vài pixel rồi tự
+  về đúng chỗ cũ (bỏ qua cửa sổ phóng to). Tắt/bật: "Rung cửa sổ khi trúng đòn" trong menu khay.
 
 Chiêu thức & combo (v2.8):
 - Sát thương từng chiêu được đo bằng mô phỏng và chỉnh lại để chiêu nào cũng đáng dùng;
@@ -69,7 +76,8 @@ Phòng thủ:
 Hiệu ứng: sao chói khi trúng đòn, tia lửa văng, vạch xung lực khi đòn nặng, vệt tay chân ánh màu.
 
 Địa hình: nóc các cửa sổ đang mở là chỗ đứng.
-- Võ sĩ tự leo tường cửa sổ / mép màn hình, nhảy vọt lên nóc, nhảy xuống, bổ nhào.
+- Không bám tường leo nữa: tường thấp thì chạy hai bước rồi đạp tường lộn lên nóc cửa sổ;
+  tường cao thì đạp khí từng bước lên (mỗi bước bung vòng khí). Nhảy xuống, bổ nhào.
 - Đối thủ ở tầng khác thì đuổi theo hoặc bắn chiêu tầm xa lên/xuống.
 - Kéo / di chuyển cửa sổ thì võ sĩ đứng trên đó đi theo; đóng cửa sổ thì rơi xuống.
 

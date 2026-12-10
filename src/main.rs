@@ -41,6 +41,7 @@ const M_STATS: i32 = 5;
 const M_AUTOSTART: i32 = 6;
 const M_RESET: i32 = 7;
 const M_HPBAR: i32 = 8;
+const M_JOLT: i32 = 10;
 const M_QUIT: i32 = 9;
 const M_SIZE: i32 = 20;
 const SIZES: [(&str, f32); 4] = [("Rất nhỏ", 0.45), ("Nhỏ", 0.6), ("Vừa", 0.8), ("Lớn", 1.05)];
@@ -72,6 +73,9 @@ struct App {
     tip: String,
     drag: Option<(usize, POINT, bool)>,
     menu_target: Option<usize>,
+    /// Cửa sổ đang bị rung: (hwnd, vị trí gốc, khung đã chạy, biên độ px).
+    shakes: Vec<(HWND, RECT, i32, f32)>,
+    jolt_on: bool,
     last_rect: Option<(i32, i32, i32, i32)>,
     last: std::time::Instant,
     acc: f64,
@@ -123,6 +127,44 @@ impl App {
     }
 
     /// Nóc các cửa sổ đang mở thành chỗ đứng / leo (phần mép trên không bị che).
+    /// Bắt đầu rung một cửa sổ (đang rung thì chỉ tăng biên độ, không đọc lại vị trí).
+    fn start_shake(&mut self, hwnd: HWND, k: f32) {
+        let amp = (self.hu() * 0.07 * k).clamp(2.0, 9.0);
+        if let Some(s) = self.shakes.iter_mut().find(|s| s.0 == hwnd) {
+            s.2 = 0;
+            s.3 = s.3.max(amp);
+            return;
+        }
+        unsafe {
+            if IsWindow(hwnd) == 0 || IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 {
+                return;
+            }
+            let mut r: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut r) == 0 {
+                return;
+            }
+            self.shakes.push((hwnd, r, 0, amp));
+        }
+    }
+
+    /// Mỗi khung: lắc qua lại tắt dần, xong thì trả cửa sổ về đúng chỗ cũ.
+    fn run_shakes(&mut self) {
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+        for s in self.shakes.iter_mut() {
+            s.2 += 1;
+            let t = s.2 as f32;
+            let done = s.2 >= 14;
+            let (dx, dy) = if done { (0, 0) } else {
+                let d = s.3 * (1.0 - t / 14.0);
+                ((d * (t * 2.3).sin()).round() as i32, (d * 0.5 * (t * 3.1).cos()).round() as i32)
+            };
+            unsafe {
+                SetWindowPos(s.0, null_mut(), s.1.left + dx, s.1.top + dy, 0, 0, flags);
+            }
+        }
+        self.shakes.retain(|s| s.2 < 14);
+    }
+
     fn update_platforms(&mut self) {
         let wins = sys::enum_windows();
         let a = self.area;
@@ -194,6 +236,13 @@ impl App {
         let c = sys::cursor_pos();
         self.duel.cursor = ((c.x - self.area.left) as f32, (c.y - self.area.top) as f32);
         self.duel.update();
+        let jolts: Vec<(isize, f32)> = self.duel.jolts.drain(..).collect();
+        if self.jolt_on {
+            for (key, k) in jolts {
+                self.start_shake(key as HWND, k);
+            }
+        }
+        self.run_shakes();
         let evs: Vec<usize> = self.duel.events.drain(..).collect();
         for w in evs {
             sys::set_setting(&format!("W{}", w), self.duel.f[w].wins);
@@ -391,6 +440,10 @@ fn handle_cmd(cmd: i32, tray: HWND) {
                 }
             }
             M_AUTOSTART => sys::set_autostart(!sys::autostart_enabled()),
+            M_JOLT => {
+                a.jolt_on = !a.jolt_on;
+                sys::set_setting("Jolt", a.jolt_on as u32);
+            }
             M_HPBAR => {
                 a.duel.show_hp = !a.duel.show_hp;
                 sys::set_setting("HpBar", a.duel.show_hp as u32);
@@ -419,7 +472,7 @@ fn handle_cmd(cmd: i32, tray: HWND) {
 }
 
 unsafe fn show_tray_menu(tray: HWND) {
-    let Some((hidden, paused, size, bars)) = with_app(|a| (a.user_hidden, a.duel.paused, a.size, a.duel.show_hp)) else {
+    let Some((hidden, paused, size, bars, jolt)) = with_app(|a| (a.user_hidden, a.duel.paused, a.size, a.duel.show_hp, a.jolt_on)) else {
         return;
     };
     let mut m = MenuBuilder::new();
@@ -431,6 +484,7 @@ unsafe fn show_tray_menu(tray: HWND) {
     m.submenu(sz, "Kích thước");
     m.item(M_HIDE, if hidden { "Hiện võ sĩ" } else { "Ẩn võ sĩ" }, true, false);
     m.item(M_HPBAR, "Hiện thanh máu", true, bars);
+    m.item(M_JOLT, "Rung cửa sổ khi trúng đòn", true, jolt);
     m.sep();
     m.item(M_STATS, "Thành tích...", true, false);
     m.item(M_RESET, "Xoá thành tích", true, false);
@@ -649,6 +703,8 @@ fn main() {
             tip: "Stick Duel — 2 võ sĩ đánh nhau".to_string(),
             drag: None,
             menu_target: None,
+            shakes: Vec::new(),
+            jolt_on: true,
             last_rect: None,
             last: std::time::Instant::now(),
             acc: 0.0,
@@ -659,6 +715,7 @@ fn main() {
         app.duel = Duel::new(w, h, hu, seed);
         app.duel.paused = sys::get_setting("Paused", 0) != 0;
         app.duel.show_hp = sys::get_setting("HpBar", 0) != 0;
+        app.jolt_on = sys::get_setting("Jolt", 1) != 0;
         for i in 0..2 {
             app.duel.f[i].wins = sys::get_setting(&format!("W{}", i), 0);
         }
