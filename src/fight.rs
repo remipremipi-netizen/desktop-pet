@@ -128,9 +128,11 @@ pub enum Sk {
     Blasts,
     Fissure,
     Grab,
+    Shield,
+    Armor,
 }
 
-pub const SKILLS: [(Sk, &str, f32); 37] = [
+pub const SKILLS: [(Sk, &str, f32); 39] = [
     (Sk::Clone, "Ảnh Phân Thân", 35.0),
     (Sk::Shuriken, "Phi Tiêu Liên Hoàn", 15.0),
     (Sk::Fireball, "Hỏa Long Đạn", 30.0),
@@ -168,13 +170,15 @@ pub const SKILLS: [(Sk, &str, f32); 37] = [
     (Sk::Blasts, "Liên Hoàn Khí Đạn", 30.0),
     (Sk::Fissure, "Địa Liệt Trảm", 30.0),
     (Sk::Grab, "Phi Long Quật Địa", 35.0),
+    (Sk::Shield, "Kim Cương Thuẫn", 20.0),
+    (Sk::Armor, "Kim Cang Thân", 30.0),
 ];
 
 /// Chiêu đánh được khi đối thủ ở tầng khác (trên cửa sổ / dưới đất).
 fn ranged(s: Sk) -> bool {
     matches!(
         s,
-        Sk::Shuriken | Sk::Fireball | Sk::Dragon | Sk::SwordRain | Sk::IceSpikes | Sk::Hand | Sk::SkyBolt | Sk::Hole | Sk::Blink | Sk::Meteor | Sk::Chains | Sk::Flash | Sk::PowerUp | Sk::Clone | Sk::Blades | Sk::Pillar | Sk::Vanish | Sk::Freeze | Sk::Boomer | Sk::Blasts
+        Sk::Shuriken | Sk::Fireball | Sk::Dragon | Sk::SwordRain | Sk::IceSpikes | Sk::Hand | Sk::SkyBolt | Sk::Hole | Sk::Blink | Sk::Meteor | Sk::Chains | Sk::Flash | Sk::PowerUp | Sk::Clone | Sk::Blades | Sk::Pillar | Sk::Vanish | Sk::Freeze | Sk::Boomer | Sk::Blasts | Sk::Shield | Sk::Armor
     )
 }
 pub const SUBST_NAME: &str = "Thế Mộc Thuật";
@@ -473,6 +477,12 @@ pub struct Fighter {
     buff: i32,
     aux: P2,
     frozen: i32,
+    /// Khiên trước mặt: thời gian còn lại, độ bền, chớp khi đỡ.
+    shield: i32,
+    shield_hp: i32,
+    shield_fl: f32,
+    /// Giáp cứng: trúng đòn không bị khựng, giảm sát thương.
+    armor: i32,
 }
 
 impl Fighter {
@@ -515,6 +525,10 @@ impl Fighter {
             buff: 0,
             aux: (0.0, 0.0),
             frozen: 0,
+            shield: 0,
+            shield_hp: 0,
+            shield_fl: 0.0,
+            armor: 0,
         }
     }
     fn set(&mut self, st: St) {
@@ -594,6 +608,12 @@ enum FxK {
     Rock { vx: f32, vy: f32, gy: f32 },
     Speed { len: f32 },
     Fist { ang: f32 },
+    /// Sao chói 4 cánh kiểu anime.
+    Star { r: f32, col: Rgb, rot: f32 },
+    /// Tia lửa văng có trọng lực.
+    Shard { vx: f32, vy: f32, col: Rgb },
+    /// Vạch xung lực toả tròn.
+    Burst { r: f32, rot: f32 },
 }
 
 struct Fx {
@@ -872,6 +892,17 @@ impl Duel {
             }
             if !quiet {
                 f.en = (f.en + if f.buff > 0 { 0.16 } else { 0.08 }).min(100.0);
+            }
+            if f.shield > 0 {
+                f.shield -= 1;
+            }
+            f.shield_fl *= 0.8;
+            if f.armor > 0 {
+                f.armor -= 1;
+                if f.t % 6 == 0 {
+                    let (x, y) = (f.b.x + (rs[2] - 0.5) * hu * 0.4, f.b.y - hu * rs[3] * 0.9);
+                    self.fx.push(fx(FxK::Ember { vx: 0.0, vy: -hu * 0.01, col: 0xFFD23F }, x, y, 16));
+                }
             }
             if f.buff > 0 {
                 f.buff -= 1;
@@ -1390,15 +1421,25 @@ impl Duel {
         if !matches!(f.st, St::Idle | St::Run) || f.ko || !f.b.ground {
             return;
         }
-        if r < 0.24 {
+        let hu = self.hu;
+        if r < 0.26 {
             f.set(St::Guard);
             f.stun = 14 + wind;
-        } else if r < 0.31 {
-            let hu = self.hu;
+        } else if r < 0.32 {
             f.set(St::Hop);
             f.b.vx = -f.b.face * 0.12 * hu;
             f.b.vy = -0.08 * hu;
             f.b.ground = false;
+        } else if r < 0.4 {
+            // Lướt né ra sau để lại tàn ảnh.
+            f.set(St::Hop);
+            f.b.vx = -f.b.face * 0.24 * hu;
+            f.b.vy = -0.035 * hu;
+            f.b.ground = false;
+            let (x, y) = (f.b.x, f.b.y);
+            self.ghost(d, 12);
+            self.fx.push(fx(FxK::Speed { len: hu * 0.6 }, x, y - hu * 0.5, 8));
+            self.fx.push(fx(FxK::Dust { r: hu * 0.05, vx: 0.0 }, x, y, 14));
         }
     }
 
@@ -2617,6 +2658,40 @@ impl Duel {
                     }
                 }
             }
+            Sk::Shield => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                f.b.face = sgn(ox - f.b.x);
+                f.b.target = if t < 6 { sk::SIGN } else { PALM };
+                f.k = 0.5;
+                if t == 6 {
+                    f.shield = 300;
+                    f.shield_hp = 5;
+                    f.shield_fl = 1.0;
+                    let (x, y) = (f.b.x + f.b.face * hu * 0.35, f.b.y - hu * 0.5);
+                    self.fx.push(fx(FxK::Ring { r: hu * 0.8, col: 0x7FE8FF }, x, y, 14));
+                }
+                if t >= 16 {
+                    end = true;
+                }
+            }
+            Sk::Armor => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                f.b.target = CHARGE;
+                f.k = 0.4;
+                f.charge = if t < 20 { t as f32 / 20.0 } else { 0.0 };
+                if t == 20 {
+                    f.armor = 420;
+                    let (x, y) = (f.b.x, f.b.y - hu * 0.5);
+                    self.shake = self.shake.max(hu * 0.06);
+                    self.fx.push(fx(FxK::Ring { r: hu * 1.1, col: 0xFFD23F }, x, y, 16));
+                    self.fx.push(fx(FxK::Burst { r: hu * 0.9, rot: r }, x, y, 12));
+                }
+                if t >= 28 {
+                    end = true;
+                }
+            }
         }
         if react {
             self.react_proj(o);
@@ -2638,6 +2713,38 @@ impl Duel {
             return;
         }
         let (tip, wseg) = self.f[i].b.tip(hu, mvd.limb, wpn);
+        // Hai đòn va nhau giữa không trung: cả hai bật ra.
+        {
+            let g = &self.f[o];
+            if g.st == St::Attack && !g.hit_done {
+                let gm = &MOVES[g.mv];
+                if g.t > gm.w && g.t <= gm.w + gm.a {
+                    let (gt, _) = g.b.tip(hu, gm.limb, g.wpn);
+                    if dist2(gt, tip) < (hu * 0.16) * (hu * 0.16) {
+                        let at = ((gt.0 + tip.0) * 0.5, (gt.1 + tip.1) * 0.5);
+                        let r = self.rnd();
+                        for k in [i, o] {
+                            let f = &mut self.f[k];
+                            f.hit_done = true;
+                            f.set(St::Guard);
+                            f.stun = 12;
+                            f.b.vx = -f.b.face * 0.1 * hu;
+                            f.combo = f.combo_max;
+                        }
+                        self.fx.push(fx(FxK::Star { r: hu * 0.6, col: 0xFFE9A0, rot: r }, at.0, at.1, 14));
+                        self.fx.push(fx(FxK::Burst { r: hu * 0.8, rot: r }, at.0, at.1, 12));
+                        self.fx.push(fx(FxK::Ring { r: hu * 0.8, col: 0xFFFFFF }, at.0, at.1, 12));
+                        for n in 0..10 {
+                            let a = n as f32 * 0.628 + r;
+                            self.fx.push(fx(FxK::Shard { vx: a.cos() * hu * 0.06, vy: a.sin() * hu * 0.06 - hu * 0.02, col: if n % 2 == 0 { 0xFFB347 } else { 0xFFFFFF } }, at.0, at.1, 18));
+                        }
+                        self.freeze = self.freeze.max(10);
+                        self.shake = self.shake.max(hu * 0.07);
+                        return;
+                    }
+                }
+            }
+        }
         let segs = self.f[o].b.segs(hu);
         let mut d = near(&segs, tip);
         let mut at = tip;
@@ -2675,6 +2782,36 @@ impl Duel {
             if df.st == St::Skill && df.sk == Sk::Vanish && df.t >= 10 && df.t < 40 {
                 return false;
             }
+        }
+        // Khiên chặn mọi đòn từ phía trước.
+        let front = (self.f[a].b.x - self.f[d].b.x) * self.f[d].b.face >= 0.0 || (at.0 - self.f[d].b.x) * self.f[d].b.face >= 0.0;
+        if self.f[d].shield > 0 && front {
+            let f = &mut self.f[d];
+            f.shield_hp -= if heavy { 2 } else { 1 };
+            f.shield_fl = 1.0;
+            f.b.vx = dir * 0.04 * hu;
+            let (sx, sy) = (f.b.x + f.b.face * hu * 0.42, f.b.y - hu * 0.5);
+            let broken = f.shield_hp <= 0;
+            if broken {
+                f.shield = 0;
+            }
+            self.fx.push(fx(FxK::Star { r: hu * 0.35, col: 0x9FF0FF, rot: r2 }, at.0.min(sx.max(at.0)), at.1, 10));
+            for n in 0..5 {
+                let a2 = (n as f32 - 2.0) * 0.4 + if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+                self.fx.push(fx(FxK::Shard { vx: a2.cos() * hu * 0.05, vy: a2.sin() * hu * 0.05 - hu * 0.02, col: 0xBFF4FF }, sx, sy, 16));
+            }
+            if broken {
+                self.fx.push(fx(FxK::Ring { r: hu * 0.9, col: 0x7FE8FF }, sx, sy, 16));
+                for n in 0..10 {
+                    let a2 = n as f32 * 0.628;
+                    self.fx.push(fx(FxK::Shard { vx: a2.cos() * hu * 0.06, vy: a2.sin() * hu * 0.06, col: 0x9FF0FF }, sx, sy, 22));
+                }
+                self.shake = self.shake.max(hu * 0.06);
+            }
+            self.freeze = self.freeze.max(3);
+            let af = &mut self.f[a];
+            af.combo = af.combo_max;
+            return false;
         }
         // Phản kích: thuấn thân ra sau lưng kẻ tấn công rồi đá xoay.
         if self.f[d].st == St::Skill && self.f[d].sk == Sk::Counter && !self.f[d].sk_hit {
@@ -2756,18 +2893,77 @@ impl Duel {
         // Đỡ đòn.
         let facing = (self.f[a].b.x - self.f[d].b.x) * self.f[d].b.face >= 0.0;
         if self.f[d].st == St::Guard && facing && !unblock {
+            let melee = self.f[a].st == St::Attack;
+            if melee && self.f[d].t <= 9 && r1 < 0.75 {
+                // Đỡ gạt đúng lúc: kẻ tấn công bị bật, người đỡ phản đòn ngay.
+                {
+                    let af = &mut self.f[a];
+                    af.set(St::Hurt);
+                    af.stun = 24;
+                    af.hurt_pose = HURT2;
+                    af.b.vx = -dir * 0.09 * hu;
+                    af.combo = af.combo_max;
+                    af.trail.clear();
+                }
+                self.f[d].en = (self.f[d].en + 8.0).min(100.0);
+                self.fx.push(fx(FxK::Star { r: hu * 0.6, col: 0xFFF0B0, rot: r2 }, at.0, at.1, 14));
+                self.fx.push(fx(FxK::Ring { r: hu * 0.7, col: 0xFFE27A }, at.0, at.1, 12));
+                self.fx.push(fx(FxK::Burst { r: hu * 0.7, rot: r3 }, at.0, at.1, 10));
+                for n in 0..8 {
+                    let a2 = n as f32 * 0.785 + r3;
+                    self.fx.push(fx(FxK::Shard { vx: a2.cos() * hu * 0.06, vy: a2.sin() * hu * 0.06 - hu * 0.02, col: 0xFFE9A0 }, at.0, at.1, 18));
+                }
+                self.freeze = self.freeze.max(9);
+                self.shake = self.shake.max(hu * 0.05);
+                let mv = if r2 < 0.5 { 1 } else { 4 };
+                self.start_move(d, mv, false);
+                return false;
+            }
+            if heavy && r1 < 0.5 {
+                // Phá thủ: đòn nặng đánh bật thế đỡ.
+                let f = &mut self.f[d];
+                f.hp = (f.hp - dmg * 0.3).max(1.0);
+                f.set(St::Hurt);
+                f.stun = 26;
+                f.hurt_pose = HURT2;
+                f.b.vx = dir * 0.12 * hu;
+                self.fx.push(fx(FxK::Ring { r: hu * 0.6, col: 0xBFD8FF }, at.0, at.1, 12));
+                for n in 0..6 {
+                    let a2 = n as f32 * 1.05 + r2;
+                    self.fx.push(fx(FxK::Shard { vx: a2.cos() * hu * 0.05, vy: a2.sin() * hu * 0.05, col: 0xDDE8FF }, at.0, at.1, 16));
+                }
+                self.freeze = self.freeze.max(6);
+                return false;
+            }
             let f = &mut self.f[d];
             f.hp = (f.hp - dmg * 0.1).max(1.0);
             f.b.vx = dir * 0.06 * hu;
             f.en = (f.en + 3.0).min(100.0);
             f.stun = f.t + 8;
-            self.fx.push(fx(FxK::Spark { r: hu * 0.18, col: 0xE8F0FF, ang: r2 * std::f32::consts::TAU }, at.0, at.1, 7));
+            self.fx.push(fx(FxK::Star { r: hu * 0.28, col: 0xCFE4FF, rot: r2 }, at.0, at.1, 8));
+            for n in 0..3 {
+                let a2 = (n as f32 - 1.0) * 0.5 + if dir > 0.0 { std::f32::consts::PI } else { 0.0 } - 0.4;
+                self.fx.push(fx(FxK::Shard { vx: a2.cos() * hu * 0.045, vy: a2.sin() * hu * 0.045, col: 0xE8F0FF }, at.0, at.1, 12));
+            }
             self.freeze = self.freeze.max(2);
             let af = &mut self.f[a];
             af.combo = af.combo_max;
             return false;
         }
         let dmg = if self.f[a].buff > 0 { dmg * 1.3 } else { dmg };
+        if self.f[d].armor > 0 && self.f[d].hp - dmg * 0.4 > 0.0 {
+            // Giáp cứng: chịu đòn không khựng.
+            let f = &mut self.f[d];
+            f.hp -= dmg * 0.4;
+            f.flash = 0.4;
+            f.b.vx += dir * 0.02 * hu;
+            self.fx.push(fx(FxK::Star { r: hu * 0.3, col: 0xFFD23F, rot: r2 }, at.0, at.1, 9));
+            self.fx.push(fx(FxK::Ring { r: hu * 0.4, col: 0xFFD23F }, at.0, at.1, 9));
+            self.freeze = self.freeze.max(2);
+            let af = &mut self.f[a];
+            af.en = (af.en + 2.0).min(100.0);
+            return true;
+        }
         let crit = r3 < 0.08 && dmg >= 3.0;
         let dmg = if crit { dmg * 1.8 } else { dmg };
         let heavy = heavy || crit;
@@ -2820,6 +3016,17 @@ impl Duel {
         }
         let big = if heavy { 0.34 } else { 0.22 };
         self.fx.push(fx(FxK::Spark { r: hu * big, col: 0xFF2A1A, ang: r2 * std::f32::consts::TAU }, at.0, at.1, if heavy { 12 } else { 8 }));
+        self.fx.push(fx(FxK::Star { r: hu * big * 1.5, col: if heavy { 0xFFF1C0 } else { 0xFFE4D8 }, rot: r1 }, at.0, at.1, if heavy { 11 } else { 7 }));
+        let ns = if heavy { 7 } else if dmg >= 2.0 { 4 } else { 2 };
+        for n in 0..ns {
+            let a2 = (n as f32 / ns as f32 - 0.5) * 1.6 + r3 * 0.4 - 0.4 + if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+            let sp = hu * (0.04 + 0.03 * ((n * 7 % 5) as f32 / 4.0));
+            let col = if n % 2 == 0 { 0xFFB347 } else { 0xFFF4E0 };
+            self.fx.push(fx(FxK::Shard { vx: a2.cos() * sp, vy: a2.sin() * sp - hu * 0.02, col }, at.0, at.1, 14 + n * 2));
+        }
+        if heavy {
+            self.fx.push(fx(FxK::Burst { r: hu * 0.75, rot: r2 }, at.0, at.1, 10));
+        }
         if crit {
             self.fx.push(fx(FxK::Ring { r: hu * 0.6, col: 0xFFD23F }, at.0, at.1, 12));
         }
@@ -2917,6 +3124,9 @@ impl Duel {
         let mut ices: Vec<(usize, f32, P2)> = Vec::new();
         // Vật cản chặn chiêu bay: cột đá (chủ, x0, y0, x1, y1) và lốc hộ thể (chủ, tâm, bán kính).
         let walls: Vec<(usize, f32, f32, f32, f32)> = self.proj.iter().filter(|p| p.k == PK::Pillar && p.gy - p.y > hu * 0.3).map(|p| (p.owner, p.x - hu * 0.22, p.y, p.x + hu * 0.22, p.gy)).collect();
+        let guards: [(bool, f32); 2] = [0, 1].map(|k| (self.f[k].st == St::Guard, self.f[k].b.face));
+        let shields: Vec<(usize, P2, f32)> = (0..2).filter(|&k| self.f[k].shield > 0).map(|k| (k, (self.f[k].b.x + self.f[k].b.face * hu * 0.42, self.f[k].b.y - hu * 0.5), self.f[k].b.face)).collect();
+        let mut shield_hits: Vec<(usize, P2)> = Vec::new();
         let domes: Vec<(usize, P2, f32)> = (0..2).filter(|&k| self.f[k].st == St::Skill && self.f[k].sk == Sk::Dome && self.f[k].t < 44).map(|k| (k, (self.f[k].b.x, self.f[k].b.y - hu * 0.45), hu * 1.0)).collect();
         let mut shake = 0.0f32;
         let (w, h) = (self.w, self.h);
@@ -2939,6 +3149,12 @@ impl Duel {
                     fxs.push(fx(FxK::Smoke { r: hu * 0.1 }, p.x, p.y, 16));
                     continue;
                 }
+                if let Some(&(sk_o, c, _)) = shields.iter().find(|&&(ow, c, face)| ow != p.owner && dist2(c, (p.x, p.y)) < (hu * 0.5) * (hu * 0.5) && (p.x - c.0) * face > -hu * 0.15) {
+                    p.life = 0;
+                    shield_hits.push((sk_o, (p.x, p.y)));
+                    let _ = c;
+                    continue;
+                }
             }
             match p.k {
                 PK::Star | PK::Fire | PK::Wave | PK::Orb | PK::Ice => {
@@ -2954,6 +3170,17 @@ impl Duel {
                         PK::Orb | PK::Ice => p.size * 0.9,
                         _ => p.size * 0.45,
                     };
+                    let (gd, gface) = guards[o];
+                    if gd && p.k != PK::Ice && sgn(p.vx) == -gface && wob < 0.55 && near(&segs[o], (p.x, p.y)) < reach + hu * 0.15 {
+                        // Gạt chiêu bay ngược về phía người bắn.
+                        p.owner = o;
+                        p.vx = -p.vx * 1.15;
+                        p.vy = -p.vy * 0.5 - 0.012 * hu;
+                        p.life = p.life.max(60);
+                        fxs.push(fx(FxK::Star { r: hu * 0.35, col: 0xCFE4FF, rot: wob }, p.x, p.y, 10));
+                        fxs.push(fx(FxK::Ring { r: hu * 0.45, col: 0xFFFFFF }, p.x, p.y, 10));
+                        continue;
+                    }
                     if near(&segs[o], (p.x, p.y)) < reach {
                         let at = (p.x, p.y);
                         let dir = sgn(p.vx);
@@ -3217,6 +3444,19 @@ impl Duel {
         }
         self.proj.retain(|p| p.life > 0);
         self.fx.extend(fxs);
+        for (k, at) in shield_hits {
+            let f = &mut self.f[k];
+            f.shield_hp -= 1;
+            f.shield_fl = 1.0;
+            if f.shield_hp <= 0 {
+                f.shield = 0;
+                for n in 0..10 {
+                    let a = n as f32 * 0.628;
+                    self.fx.push(fx(FxK::Shard { vx: a.cos() * hu * 0.06, vy: a.sin() * hu * 0.06, col: 0x9FF0FF }, at.0, at.1, 22));
+                }
+            }
+            self.fx.push(fx(FxK::Star { r: hu * 0.3, col: 0x9FF0FF, rot: at.0 * 0.01 }, at.0, at.1, 9));
+        }
         self.shake = self.shake.max(shake);
         for (d, x, y, k) in pulls {
             let f = &mut self.f[d];
@@ -3268,6 +3508,12 @@ impl Duel {
         for e in self.fx.iter_mut() {
             e.t += 1;
             match &mut e.k {
+                FxK::Shard { vx, vy, .. } => {
+                    *vy += GRAV * hu * 0.7;
+                    *vx *= 0.96;
+                    e.x += *vx;
+                    e.y += *vy;
+                }
                 FxK::Dust { vx, .. } => {
                     e.x += *vx;
                     *vx *= 0.9;
@@ -3301,6 +3547,17 @@ impl Duel {
     }
 
     // ------------------------------------------------------------------ chuột
+
+    /// Trúng đòn giả để xem hiệu ứng (chạy thử).
+    #[allow(dead_code)]
+    pub fn demo_hit(&mut self, heavy: bool) {
+        let (a, d) = (0, 1);
+        let hu = self.hu;
+        self.f[d].hp = 100.0;
+        self.f[d].subst_cd = 999;
+        let at = (self.f[d].b.x - hu * 0.1, self.f[d].b.y - hu * 0.6);
+        self.apply_hit(a, d, 1.0, if heavy { 10.0 } else { 3.0 }, (0.05, -0.05), heavy, false, at, true, 0);
+    }
 
     #[allow(dead_code)]
     pub fn dbg(&self, i: usize) -> String {
@@ -3428,7 +3685,8 @@ impl Duel {
         for k in 1..n {
             let (p, q) = (f.trail[k - 1], f.trail[k]);
             let t = k as f32 / n as f32;
-            cv.line(p.0, p.1, q.0, q.1, r * (0.6 + 1.4 * t), 0xE2E4E8, 0.55 * t);
+            cv.glow_line(p.0, p.1, q.0, q.1, r * (1.2 + 2.0 * t), mix(SCARF[i], 0xFFFFFF, 0.35), 0.35 * t);
+            cv.line(p.0, p.1, q.0, q.1, r * (0.6 + 1.4 * t), 0xF2F4F8, 0.7 * t);
         }
         if f.buff > 0 {
             // Hào quang bộc phát.
@@ -3459,6 +3717,36 @@ impl Duel {
             draw_body(cv, &f.b, hu, SCARF[i], 0.0, 0.07, None, false, 0x9AA4B0);
         } else {
             draw_body(cv, &f.b, hu, SCARF[i], f.flash, 1.0, f.wpn, true, INK);
+        }
+        if f.armor > 0 && !hidden {
+            let (pl, j) = f.b.place(hu);
+            let fade = (f.armor as f32 / 40.0).min(1.0);
+            let pulse = 0.7 + 0.3 * (self.tick as f32 * 0.25).sin();
+            for q in [j.head, j.neck, j.hip, j.hand_f, j.hand_b, j.foot_f, j.foot_b, j.knee_f, j.knee_b, j.elbow_f, j.elbow_b] {
+                let p = pl.pt(q);
+                cv.glow_disc(p.0, p.1, hu * 0.09 * pulse, 0xFFC830, 0.55 * fade);
+            }
+        }
+        if f.shield > 0 {
+            let (cx, cy) = (f.b.x - f.b.face * hu * 0.05, f.b.y - hu * 0.5);
+            let fade = (f.shield as f32 / 20.0).min(1.0) * (0.75 + 0.25 * f.shield_fl);
+            let (a0, a1) = if f.b.face > 0.0 { (-0.95f32, 0.95f32) } else { (std::f32::consts::PI - 0.95, std::f32::consts::PI + 0.95) };
+            let rr = hu * 0.5;
+            let col = mix(0x5FD8FF, 0xFFFFFF, f.shield_fl * 0.6);
+            cv.arc(cx, cy, rr, hu * 0.09, a0, a1, col, 0.3 * fade, true);
+            cv.arc(cx, cy, rr, (hu * 0.018).max(1.2), a0, a1, 0xE8FBFF, 0.95 * fade, false);
+            // Vân lục giác trên khiên.
+            for q in 0..5 {
+                let a = a0 + (a1 - a0) * (q as f32 + 0.5) / 5.0;
+                let (c, s) = (a.cos(), a.sin());
+                let (x, y) = (cx + c * rr, cy + s * rr);
+                let hs = hu * 0.07;
+                for m in 0..6 {
+                    let b0 = m as f32 * 1.047;
+                    let b1 = b0 + 1.047;
+                    cv.line(x + b0.cos() * hs, y + b0.sin() * hs, x + b1.cos() * hs, y + b1.sin() * hs, (hu * 0.008).max(0.8), 0xBFF4FF, 0.6 * fade);
+                }
+            }
         }
         if f.frozen > 0 {
             let (x0, y0, x1, y1) = f.b.bbox(hu);
@@ -3595,6 +3883,12 @@ impl Duel {
                     let m = ((hand.0 + hb.0) * 0.5, (hand.1 + hb.1) * 0.5);
                     cv.glow_disc(m.0, m.1, hu * 0.3 * c, 0x2F8BFF, 0.8);
                     cv.disc(m.0, m.1, hu * 0.06 * c, 0xCFEFFF, 1.0);
+                }
+                Sk::Armor => {
+                    let nk = pl.pt(j.neck);
+                    let hp = pl.pt(j.hip);
+                    cv.glow_disc(nk.0, nk.1, hu * (0.3 + 0.4 * c), 0xFFC830, 0.5 * c);
+                    cv.glow_disc(hp.0, hp.1, hu * (0.25 + 0.3 * c), 0xFFC830, 0.4 * c);
                 }
                 Sk::Freeze => {
                     cv.glow_disc(hand.0, hand.1, hu * 0.25 * c, 0x9FE4FF, 0.85);
@@ -3737,7 +4031,11 @@ fn decide(f: &mut Fighter, dist: f32, o_air: bool, o_down: bool, same: bool, r: 
         return Act::Skill(s);
     }
     if !same {
-        let opts: Vec<Sk> = SKILLS.iter().filter(|(s, _, c)| f.en >= *c && ranged(*s) && !(*s == Sk::PowerUp && f.buff > 0)).map(|x| x.0).collect();
+        let opts: Vec<Sk> = SKILLS
+            .iter()
+            .filter(|(s, _, c)| f.en >= *c && ranged(*s) && !(*s == Sk::PowerUp && f.buff > 0) && !(*s == Sk::Shield && f.shield > 0) && !(*s == Sk::Armor && f.armor > 0))
+            .map(|x| x.0)
+            .collect();
         if !opts.is_empty() && r[0] < 0.85 {
             return Act::Skill(opts[(r[2] * opts.len() as f32) as usize % opts.len()]);
         }
@@ -3765,6 +4063,8 @@ fn decide(f: &mut Fighter, dist: f32, o_air: bool, o_down: bool, same: bool, r: 
                         Sk::WallRun => dist > 1.5,
                         Sk::Counter => dist < 2.0,
                         Sk::PowerUp => f.buff == 0,
+                        Sk::Shield => f.shield == 0,
+                        Sk::Armor => f.armor == 0,
                         _ => true,
                     }
             })
@@ -4284,6 +4584,39 @@ fn draw_fx(cv: &mut Canvas, e: &Fx, hu: f32) {
         }
         FxK::Speed { len } => {
             cv.line(e.x - len * 0.5, e.y, e.x + len * 0.5, e.y, (hu * 0.008).max(0.8), 0xD0D4DA, 0.75 * fade);
+        }
+        FxK::Star { r, col, rot } => {
+            let g = if k < 0.25 { 0.6 + k * 1.6 } else { 1.0 - (k - 0.25) * 0.5 };
+            let rr = r * g;
+            let a = rot * std::f32::consts::TAU;
+            cv.glow_disc(e.x, e.y, rr * 0.8, *col, 0.6 * fade);
+            for (ang, len, wd) in [(a, rr * 1.25, rr * 0.11), (a + std::f32::consts::FRAC_PI_2, rr * 0.8, rr * 0.09)] {
+                let (c, s) = (ang.cos(), ang.sin());
+                let (nx, ny) = (-s * wd, c * wd);
+                for sg in [-1.0f32, 1.0] {
+                    let tip = (e.x + c * len * sg, e.y + s * len * sg);
+                    cv.tri((e.x + nx, e.y + ny), (e.x - nx, e.y - ny), tip, *col, 0.95 * fade);
+                    cv.tri((e.x + nx * 0.4, e.y + ny * 0.4), (e.x - nx * 0.4, e.y - ny * 0.4), (e.x + c * len * sg * 0.8, e.y + s * len * sg * 0.8), 0xFFFFFF, fade);
+                }
+            }
+            cv.disc(e.x, e.y, rr * 0.16, 0xFFFFFF, fade);
+        }
+        FxK::Shard { vx, vy, col } => {
+            let w = (hu * 0.014).max(1.0);
+            cv.glow_line(e.x, e.y, e.x - vx * 2.2, e.y - vy * 2.2, w * 2.5, *col, 0.5 * fade);
+            cv.line(e.x, e.y, e.x - vx * 2.2, e.y - vy * 2.2, w, 0xFFFFFF, fade);
+        }
+        FxK::Burst { r, rot } => {
+            let n = 12;
+            let w = (hu * 0.012).max(1.0);
+            for q in 0..n {
+                let a = q as f32 / n as f32 * std::f32::consts::TAU + rot * 3.0 + ((q * 37 % 7) as f32 - 3.0) * 0.05;
+                let (c, s) = (a.cos(), a.sin());
+                let l0 = r * (0.45 + 0.6 * k);
+                let l1 = r * (0.75 + 0.9 * k) * (0.8 + 0.2 * ((q * 13 % 5) as f32 / 4.0));
+                cv.line(e.x + c * l0, e.y + s * l0, e.x + c * l1, e.y + s * l1, w + 1.0, INK, 0.6 * fade);
+                cv.line(e.x + c * l0, e.y + s * l0, e.x + c * l1, e.y + s * l1, w, 0xFFFFFF, 0.95 * fade);
+            }
         }
         FxK::Fist { ang } => {
             let rr = hu * 0.05;

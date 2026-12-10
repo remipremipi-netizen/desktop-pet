@@ -1,4 +1,4 @@
-STICK DUEL v2.3 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.4 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -29,9 +29,18 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Toàn Phong Cước (đá xoay bay lên) - Băng Phong Ấn (đóng băng đối thủ, đánh vào thì vỡ băng)
   Hồi Phong Nhận (phi đao bay đi rồi quay về) - Liên Hoàn Khí Đạn (bắn khí đạn liên tục)
   Địa Liệt Trảm (vết nứt chạy trên đất rồi nổ) - Phi Long Quật Địa (tóm, nhảy lên, quật xuống)
+  Kim Cương Thuẫn (khiên lục giác trước mặt, chặn đòn và chiêu bay tới khi vỡ)
+  Kim Cang Thân (giáp vàng: trúng đòn không khựng, giảm 60% sát thương)
   Thế Mộc Thuật: tự động thế thân bằng khúc gỗ khi sắp trúng đòn.
 
-Địa hình (MỚI): nóc các cửa sổ đang mở là chỗ đứng.
+Phòng thủ (MỚI):
+- Đỡ đòn: giảm 90% sát thương. Đỡ ĐÚNG LÚC (đỡ gạt) làm đối thủ bật ra rồi phản đòn ngay.
+- Đòn nặng có thể phá thế đỡ. Lướt né ra sau để lại tàn ảnh.
+- Đang đỡ có thể gạt phi tiêu / cầu lửa / lưỡi gió bay ngược về người bắn.
+- Hai đòn đánh trúng nhau giữa chừng thì va chạm, cả hai bật ra.
+Hiệu ứng: sao chói khi trúng đòn, tia lửa văng, vạch xung lực khi đòn nặng, vệt tay chân ánh màu.
+
+Địa hình: nóc các cửa sổ đang mở là chỗ đứng.
 - Võ sĩ tự leo tường cửa sổ / mép màn hình, nhảy vọt lên nóc, nhảy xuống, bổ nhào.
 - Đối thủ ở tầng khác thì đuổi theo hoặc bắn chiêu tầm xa lên/xuống.
 - Kéo / di chuyển cửa sổ thì võ sĩ đứng trên đó đi theo; đóng cửa sổ thì rơi xuống.
