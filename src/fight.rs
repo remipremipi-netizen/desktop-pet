@@ -5728,7 +5728,7 @@ fn draw_fx(cv: &mut Canvas, e: &Fx, hu: f32) {
                 let rr = r * (1.0 + 0.04 * (t * 9.0).sin());
                 let rr2 = r * (1.0 + 0.04 * ((t + 1.0 / n as f32) * 9.0).sin());
                 let (p0, p1) = ((e.x + b0.cos() * rr, e.y + b0.sin() * rr), (e.x + b1.cos() * rr2, e.y + b1.sin() * rr2));
-                cv.line(p0.0, p0.1, p1.0, p1.1, (wd * al).max(0.6), *col, al.min(1.0).max(0.0).powf(0.3));
+                cv.line(p0.0, p0.1, p1.0, p1.1, (wd * al).max(0.6), *col, al.clamp(0.0, 1.0).powf(0.3));
             }
         }
         FxK::Fist { ang } => {
