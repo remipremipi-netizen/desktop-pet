@@ -1,13 +1,13 @@
-// Stick Duel: các võ sĩ stickman sống trên màn hình Windows, thỉnh thoảng lao vào đánh nhau.
+// Stick Duel: hai võ sĩ stickman nét mực đánh nhau liên tục trên taskbar Windows.
 // Chạy bằng quyền người dùng thường; cài đặt chỉ lưu trong HKCU.
 //
-// Chuột trái: kéo thả / ném võ sĩ (bấm nhẹ để nhảy). Chuột phải: menu võ sĩ.
-// Icon khay: đấu ngay, tự động đấu, thêm võ sĩ, kích thước, thành tích, thoát.
+// Chuột trái: kéo thả / ném võ sĩ (bấm nhẹ để lộn nhào). Chuột phải: menu võ sĩ (tung chiêu).
+// Icon khay: tạm dừng, kích thước, thành tích, thoát.
 
 #![windows_subsystem = "windows"]
 #![allow(clippy::too_many_arguments, clippy::manual_range_contains, clippy::manual_is_multiple_of)]
 
-mod arena;
+mod fight;
 mod gfx;
 mod skel;
 #[allow(dead_code)]
@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use arena::{Arena, Ev, Platform, ROSTER};
+use fight::{Duel, NAMES, SKILLS};
 use gfx::Canvas;
 use sys::wide;
 
@@ -33,40 +33,28 @@ const STAGE_CLASS: &str = "StickDuelStage";
 const TRAY_CLASS: &str = "StickDuelTray";
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_ADD: u32 = WM_APP + 2;
-const MAX_FIGHTERS: usize = 8;
 
 // Menu khay
-const M_DUEL: i32 = 1;
+const M_PAUSE: i32 = 1;
 const M_HIDE: i32 = 2;
 const M_NAMES: i32 = 3;
-const M_ROAM: i32 = 4;
 const M_STATS: i32 = 5;
 const M_AUTOSTART: i32 = 6;
+const M_RESET: i32 = 7;
 const M_QUIT: i32 = 9;
-// Tự động đấu: M_AUTO + chỉ số trong AUTO_CHOICES (phút).
-const M_AUTO: i32 = 10;
-const AUTO_CHOICES: [u32; 5] = [0, 2, 5, 10, 20];
 const M_SIZE: i32 = 20;
 const SIZES: [(&str, f32); 3] = [("Nhỏ", 0.75), ("Vừa", 1.0), ("Lớn", 1.3)];
-// Thêm võ sĩ: M_ADD + kiểu.
-const M_ADD: i32 = 30;
 // Menu võ sĩ
-const M_CHALLENGE: i32 = 50;
-const M_MEDITATE: i32 = 51;
-const M_SHADOW: i32 = 52;
-const M_WAVE: i32 = 53;
-const M_STRETCH: i32 = 54;
-const M_REMOVE: i32 = 55;
-const M_JUMP: i32 = 56;
-// Đổi kiểu: M_STYLE + kiểu.
-const M_STYLE: i32 = 60;
+const M_FLIP: i32 = 50;
+// Tung chiêu: M_SKILL + chỉ số trong SKILLS.
+const M_SKILL: i32 = 60;
 
 struct App {
     tray: HWND,
     stage: HWND,
     icon: HICON,
     taskbar_msg: u32,
-    arena: Arena,
+    duel: Duel,
     cv: Canvas,
     dc: HDC,
     bmp: HBITMAP,
@@ -79,13 +67,9 @@ struct App {
     fs_hidden: bool,
     shown: bool,
     tick: u64,
-    rng: u64,
-    auto_min: u32,
-    /// Khung hình tới trận tự động tiếp theo.
-    auto_in: u64,
     tip: String,
-    drag: Option<(u32, POINT, bool)>,
-    menu_target: Option<u32>,
+    drag: Option<(usize, POINT, bool)>,
+    menu_target: Option<usize>,
     last_rect: Option<(i32, i32, i32, i32)>,
 }
 
@@ -102,17 +86,8 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 impl App {
-    fn rand(&mut self) -> u64 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.rng = x;
-        x
-    }
-
     fn hu(&self) -> f32 {
-        80.0 * self.dpi as f32 / 96.0 * SIZES[self.size].1
+        90.0 * self.dpi as f32 / 96.0 * SIZES[self.size].1
     }
 
     /// Tạo lại bộ đệm vẽ theo vùng làm việc hiện tại.
@@ -128,45 +103,8 @@ impl App {
         self.bits = bits;
         self.cv = Canvas::new(w, h);
         let hu = self.hu();
-        self.arena.resize(w as f32, h as f32, hu);
+        self.duel.resize(w as f32, h as f32, hu);
         self.last_rect = None;
-    }
-
-    fn save_roster(&self) {
-        for k in 0..MAX_FIGHTERS {
-            let v = self.arena.fighters.iter().filter(|f| !f.guest).nth(k).map(|f| f.style as u32 + 1).unwrap_or(0);
-            sys::set_setting(&format!("F{}", k), v);
-        }
-    }
-
-    fn add_fighter(&mut self, style: Option<usize>) {
-        let n = self.arena.fighters.iter().filter(|f| !f.guest).count();
-        if n >= MAX_FIGHTERS {
-            return;
-        }
-        let s = style.unwrap_or_else(|| (self.rand() % ROSTER.len() as u64) as usize);
-        self.arena.spawn(s, None, false);
-        self.save_roster();
-    }
-
-    fn update_platforms(&mut self) {
-        let a = self.area;
-        let plats = sys::enum_windows();
-        self.arena.plats = plats
-            .iter()
-            .enumerate()
-            .filter(|(i, p)| {
-                let r = p.rect;
-                p.platform && r.top > a.top + 10 && r.top < a.bottom - 40 && sys::plat_ok(&plats, *i, ((r.left + r.right) / 2) as f32, &a)
-            })
-            .map(|(_, p)| Platform {
-                key: p.hwnd as isize,
-                l: (p.rect.left - a.left) as f32,
-                r: (p.rect.right - a.left) as f32,
-                top: (p.rect.top - a.top) as f32,
-                bottom: (p.rect.bottom - a.top) as f32,
-            })
-            .collect();
     }
 
     unsafe fn apply_visibility(&mut self) {
@@ -191,9 +129,6 @@ impl App {
             if !self.shown {
                 return;
             }
-            if t % 15 == 1 {
-                self.update_platforms();
-            }
             // Đổi độ phân giải / taskbar dời chỗ.
             if t % 120 == 0 {
                 let (area, _) = sys::monitor_at(self.area.left + 10, self.area.top + 10);
@@ -204,26 +139,12 @@ impl App {
                 SetWindowPos(self.stage, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
-        // Trận tự động.
-        if self.auto_min > 0 && !self.arena.in_duel() {
-            if self.auto_in == 0 {
-                self.arena.random_duel();
-                let base = self.auto_min as u64 * 60 * 60;
-                self.auto_in = base / 2 + self.rand() % base;
-            } else {
-                self.auto_in -= 1;
-            }
-        }
         let c = sys::cursor_pos();
-        self.arena.cursor = ((c.x - self.area.left) as f32, (c.y - self.area.top) as f32);
-        self.arena.update();
-        let evs: Vec<Ev> = self.arena.events.drain(..).collect();
-        for e in evs {
-            let Ev::DuelEnd(ws, ls) = e;
-            let w = sys::get_setting(&format!("W{}", ws), 0);
-            sys::set_setting(&format!("W{}", ws), w + 1);
-            let l = sys::get_setting(&format!("L{}", ls), 0);
-            sys::set_setting(&format!("L{}", ls), l + 1);
+        self.duel.cursor = ((c.x - self.area.left) as f32, (c.y - self.area.top) as f32);
+        self.duel.update();
+        let evs: Vec<usize> = self.duel.events.drain(..).collect();
+        for w in evs {
+            sys::set_setting(&format!("W{}", w), self.duel.f[w].wins);
         }
         self.present();
     }
@@ -231,7 +152,7 @@ impl App {
     /// Vẽ rồi đẩy đúng vùng có hình lên cửa sổ layered.
     fn present(&mut self) {
         self.cv.clear();
-        self.arena.render(&mut self.cv);
+        self.duel.render(&mut self.cv);
         let Some((x0, y0, x1, y1)) = self.cv.dirty else {
             if self.last_rect.is_some() {
                 unsafe { ShowWindow(self.stage, SW_HIDE) };
@@ -274,17 +195,15 @@ impl App {
     }
 
     fn stats_text(&self) -> String {
-        let mut t = String::from("THÀNH TÍCH CÁC VÕ SĨ\n\n");
-        let mut rows: Vec<(usize, u32, u32)> = (0..ROSTER.len())
-            .map(|i| (i, sys::get_setting(&format!("W{}", i), 0), sys::get_setting(&format!("L{}", i), 0)))
-            .collect();
-        rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
-        for (i, w, l) in rows {
-            let st = &ROSTER[i];
-            let rate = (w * 100).checked_div(w + l).unwrap_or(0);
-            t += &format!("• {} ({}) — thắng {}, thua {} ({}%)\n", st.name, st.title, w, l, rate);
-            t += &format!("    Chiêu: {}, {} · Kết giới: {}\n", st.skills[0].1, st.skills[1].1, st.ult.1);
+        let (a, b) = (self.duel.f[0].wins, self.duel.f[1].wins);
+        let mut t = String::from("THÀNH TÍCH\n\n");
+        t += &format!("• {} (khăn đỏ): thắng {} trận\n", NAMES[0], a);
+        t += &format!("• {} (khăn xanh): thắng {} trận\n\n", NAMES[1], b);
+        t += "Kỹ năng (mỗi lần tung chiêu chọn ngẫu nhiên):\n";
+        for (_, name, _) in SKILLS.iter() {
+            t += &format!("   – {}\n", name);
         }
+        t += &format!("   – {} (tự động khi sắp trúng đòn)\n", fight::SUBST_NAME);
         t
     }
 
@@ -313,16 +232,11 @@ fn copy_wide(dst: &mut [u16], s: &str) {
     dst[n] = 0;
 }
 
-/// Icon khay: một stickman phát sáng (32x32).
+/// Icon khay: một võ sĩ khăn đỏ (32x32).
 unsafe fn make_icon() -> HICON {
     let size = 32;
     let mut cv = Canvas::new(size, size);
-    let lk = ROSTER[0].look;
-    let p = skel::IDLE;
-    let j = skel::joints(&p);
-    let pl = skel::Place::new(14.0, 30.0, 28.0, 1.0, &j);
-    let lk = skel::Look { body: 0xE8F8FF, ..lk };
-    skel::draw(&mut cv, &pl, &p, &lk, 1.0, 0.0, 0);
+    fight::draw_icon(&mut cv, 16.0, 31.0, 30.0);
     let (color, bits) = sys::create_dib(size, size);
     std::ptr::copy_nonoverlapping(cv.px.as_ptr(), bits, (size * size) as usize);
     let mask = CreateBitmap(size, size, 1, 1, null());
@@ -374,14 +288,6 @@ impl MenuBuilder {
     }
 }
 
-unsafe fn roster_menu(base: i32, current: Option<usize>) -> MenuBuilder {
-    let mut sub = MenuBuilder::new();
-    for (i, s) in ROSTER.iter().enumerate() {
-        sub.item(base + i as i32, &format!("{} — {}", s.name, s.title), true, current == Some(i));
-    }
-    sub
-}
-
 fn handle_cmd(cmd: i32, tray: HWND) {
     if cmd == 0 {
         return;
@@ -402,62 +308,41 @@ fn handle_cmd(cmd: i32, tray: HWND) {
     with_app(|a| {
         let target = a.menu_target.take();
         match cmd {
-            M_DUEL => a.arena.random_duel(),
+            M_PAUSE => {
+                a.duel.paused = !a.duel.paused;
+                sys::set_setting("Paused", a.duel.paused as u32);
+            }
             M_HIDE => {
                 a.user_hidden = !a.user_hidden;
                 unsafe { a.apply_visibility() };
             }
             M_NAMES => {
-                a.arena.names = !a.arena.names;
-                sys::set_setting("Names", a.arena.names as u32);
+                a.duel.names = !a.duel.names;
+                sys::set_setting("Names", a.duel.names as u32);
             }
-            M_ROAM => {
-                a.arena.roam = !a.arena.roam;
-                sys::set_setting("Roam", a.arena.roam as u32);
+            M_RESET => {
+                for i in 0..2 {
+                    a.duel.f[i].wins = 0;
+                    sys::set_setting(&format!("W{}", i), 0);
+                }
             }
             M_AUTOSTART => sys::set_autostart(!sys::autostart_enabled()),
-            c if (M_AUTO..M_AUTO + AUTO_CHOICES.len() as i32).contains(&c) => {
-                a.auto_min = AUTO_CHOICES[(c - M_AUTO) as usize];
-                a.auto_in = a.auto_min as u64 * 60 * 60;
-                sys::set_setting("Auto", a.auto_min);
-            }
             c if (M_SIZE..M_SIZE + SIZES.len() as i32).contains(&c) => {
                 a.size = (c - M_SIZE) as usize;
                 sys::set_setting("Size", a.size as u32);
                 let hu = a.hu();
-                let (w, h) = (a.arena.w, a.arena.h);
-                a.arena.resize(w, h, hu);
+                let (w, h) = (a.duel.w, a.duel.h);
+                a.duel.resize(w, h, hu);
             }
-            c if (M_ADD..M_ADD + ROSTER.len() as i32).contains(&c) => a.add_fighter(Some((c - M_ADD) as usize)),
-            c if (M_STYLE..M_STYLE + ROSTER.len() as i32).contains(&c) => {
-                if let Some(id) = target {
-                    if let Some(f) = a.arena.fighters.iter_mut().find(|f| f.id == id) {
-                        f.style = (c - M_STYLE) as usize;
-                    }
-                    a.save_roster();
+            M_FLIP => {
+                if let Some(i) = target {
+                    a.duel.poke(i);
                 }
             }
-            M_CHALLENGE => {
-                if let Some(id) = target {
-                    a.arena.challenge(id);
-                }
-            }
-            M_MEDITATE | M_SHADOW | M_WAVE | M_STRETCH => {
-                if let Some(id) = target {
-                    a.arena.command(id, (cmd - M_MEDITATE) as u8);
-                }
-            }
-            M_JUMP => {
-                if let Some(id) = target {
-                    a.arena.poke(id);
-                }
-            }
-            M_REMOVE => {
-                if let Some(id) = target {
-                    if a.arena.fighters.iter().filter(|f| !f.guest).count() > 1 {
-                        a.arena.remove(id);
-                        a.save_roster();
-                    }
+            c if (M_SKILL..M_SKILL + SKILLS.len() as i32).contains(&c) => {
+                if let Some(i) = target {
+                    a.duel.paused = false;
+                    a.duel.force_skill(i, SKILLS[(c - M_SKILL) as usize].0);
                 }
             }
             _ => {}
@@ -466,37 +351,21 @@ fn handle_cmd(cmd: i32, tray: HWND) {
 }
 
 unsafe fn show_tray_menu(tray: HWND) {
-    let Some((hidden, names, roam, auto, size, in_duel, n)) = with_app(|a| {
-        (a.user_hidden, a.arena.names, a.arena.roam, a.auto_min, a.size, a.arena.in_duel(), a.arena.fighters.iter().filter(|f| !f.guest).count())
-    }) else {
+    let Some((hidden, names, paused, size)) = with_app(|a| (a.user_hidden, a.duel.names, a.duel.paused, a.size)) else {
         return;
     };
     let mut m = MenuBuilder::new();
-    m.item(M_DUEL, "Đấu ngẫu nhiên ngay!", !in_duel && !hidden, false);
-    let mut sub = MenuBuilder::new();
-    for (i, &mins) in AUTO_CHOICES.iter().enumerate() {
-        let label = if mins == 0 { "Tắt".to_string() } else { format!("Khoảng {} phút một trận", mins) };
-        sub.item(M_AUTO + i as i32, &label, true, auto == mins);
-    }
-    m.submenu(sub, "Tự động đấu");
-    m.sep();
-    let add = roster_menu(M_ADD, None);
-    if n < MAX_FIGHTERS {
-        m.submenu(add, "Thêm võ sĩ");
-    } else {
-        DestroyMenu(add.menu);
-        m.item(0, "Thêm võ sĩ (đã đủ 8)", false, false);
-    }
+    m.item(M_PAUSE, if paused { "Tiếp tục đánh" } else { "Tạm dừng (cho nghỉ)" }, true, false);
     let mut sz = MenuBuilder::new();
     for (i, (name, _)) in SIZES.iter().enumerate() {
         sz.item(M_SIZE + i as i32, name, true, size == i);
     }
     m.submenu(sz, "Kích thước");
-    m.item(M_ROAM, "Nhảy lên cửa sổ && leo tường", true, roam);
     m.item(M_NAMES, "Hiện tên khi rê chuột", true, names);
     m.item(M_HIDE, if hidden { "Hiện võ sĩ" } else { "Ẩn võ sĩ" }, true, false);
     m.sep();
     m.item(M_STATS, "Thành tích...", true, false);
+    m.item(M_RESET, "Xoá thành tích", true, false);
     m.item(M_AUTOSTART, "Khởi động cùng Windows", true, sys::autostart_enabled());
     m.sep();
     m.item(M_QUIT, "Thoát", true, false);
@@ -504,28 +373,24 @@ unsafe fn show_tray_menu(tray: HWND) {
     handle_cmd(cmd, tray);
 }
 
-unsafe fn show_fighter_menu(tray: HWND, id: u32) {
-    let Some((style, in_duel, many)) = with_app(|a| {
-        a.menu_target = Some(id);
-        let f = a.arena.fighters.iter().find(|f| f.id == id);
-        (f.map(|f| f.style), a.arena.in_duel(), a.arena.fighters.iter().filter(|f| !f.guest).count() > 1)
+unsafe fn show_fighter_menu(tray: HWND, i: usize) {
+    let Some((wins, paused)) = with_app(|a| {
+        a.menu_target = Some(i);
+        (a.duel.f[i].wins, a.duel.paused)
     }) else {
         return;
     };
-    let Some(style) = style else { return };
-    let st = &ROSTER[style];
     let mut m = MenuBuilder::new();
-    m.item(0, &format!("{} — {}", st.name, st.title), false, false);
+    m.item(0, &format!("{} — thắng {} trận", NAMES[i], wins), false, false);
     m.sep();
-    m.item(M_CHALLENGE, "Thách đấu!", !in_duel, false);
-    m.item(M_JUMP, "Nhảy", true, false);
-    m.item(M_MEDITATE, "Thiền (tụ linh lực)", !in_duel, false);
-    m.item(M_SHADOW, "Luyện quyền", !in_duel, false);
-    m.item(M_STRETCH, "Vươn vai", !in_duel, false);
-    m.item(M_WAVE, "Vẫy tay", !in_duel, false);
+    let mut sub = MenuBuilder::new();
+    for (k, (_, name, _)) in SKILLS.iter().enumerate() {
+        sub.item(M_SKILL + k as i32, name, true, false);
+    }
+    m.submenu(sub, "Tung chiêu");
+    m.item(M_FLIP, "Lộn nhào", true, false);
     m.sep();
-    m.submenu(roster_menu(M_STYLE, Some(style)), "Đổi võ sĩ");
-    m.item(M_REMOVE, "Cho nghỉ (xoá)", many, false);
+    m.item(M_PAUSE, if paused { "Tiếp tục đánh" } else { "Tạm dừng (cho nghỉ)" }, true, false);
     let cmd = m.show(tray);
     handle_cmd(cmd, tray);
 }
@@ -536,7 +401,7 @@ unsafe extern "system" fn stage_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let pt = sys::cursor_pos();
             let hit = with_app(|a| {
                 let (x, y) = a.to_arena(pt);
-                let id = a.arena.fighter_at(x, y);
+                let id = a.duel.fighter_at(x, y);
                 if let Some(id) = id {
                     a.drag = Some((id, pt, false));
                 }
@@ -553,8 +418,7 @@ unsafe extern "system" fn stage_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             with_app(|a| {
                 if let Some((id, start, moved)) = a.drag {
                     if !moved && (pt.x - start.x).abs() + (pt.y - start.y).abs() > 5 {
-                        let (x, y) = a.to_arena(start);
-                        a.arena.grab(id, x, y);
+                        a.duel.grab(id);
                         a.drag = Some((id, start, true));
                     }
                 }
@@ -565,9 +429,9 @@ unsafe extern "system" fn stage_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             with_app(|a| {
                 if let Some((id, _, moved)) = a.drag.take() {
                     if moved {
-                        a.arena.release();
+                        a.duel.release();
                     } else if msg == WM_LBUTTONUP {
-                        a.arena.poke(id);
+                        a.duel.poke(id);
                     }
                 }
             });
@@ -580,7 +444,7 @@ unsafe extern "system" fn stage_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let pt = sys::cursor_pos();
             if let Some((tray, Some(id))) = with_app(|a| {
                 let (x, y) = a.to_arena(pt);
-                (a.tray, a.arena.fighter_at(x, y))
+                (a.tray, a.duel.fighter_at(x, y))
             }) {
                 show_fighter_menu(tray, id);
             }
@@ -607,17 +471,14 @@ unsafe extern "system" fn tray_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_ADD => {
             with_app(|a| {
                 a.user_hidden = false;
+                a.duel.paused = false;
                 a.apply_visibility();
-                a.add_fighter(None);
             });
             0
         }
         WM_DESTROY => {
             KillTimer(hwnd, 1);
-            with_app(|a| {
-                a.tray_icon(NIM_DELETE);
-                a.save_roster();
-            });
+            with_app(|a| a.tray_icon(NIM_DELETE));
             PostQuitMessage(0);
             0
         }
@@ -636,7 +497,7 @@ fn main() {
     unsafe {
         SetProcessDPIAware();
 
-        // Chỉ một bản chạy; chạy thêm lần nữa thì thêm một võ sĩ.
+        // Chỉ một bản chạy; chạy thêm lần nữa thì hiện lại võ sĩ.
         let mutex_name = wide("Local\\StickDuelSingleInstance");
         let _mutex = CreateMutexW(null(), 0, mutex_name.as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -699,13 +560,12 @@ fn main() {
             .unwrap_or(0x9E37_79B9_7F4A_7C15)
             | 1;
         let size = (sys::get_setting("Size", 1) as usize).min(SIZES.len() - 1);
-        let auto_min = sys::get_setting("Auto", 5);
         let mut app = App {
             tray,
             stage,
             icon,
             taskbar_msg,
-            arena: Arena::new(1.0, 1.0, 80.0, seed),
+            duel: Duel::new(1.0, 1.0, 90.0, seed),
             cv: Canvas::new(1, 1),
             dc: CreateCompatibleDC(null_mut()),
             bmp: null_mut(),
@@ -717,31 +577,19 @@ fn main() {
             fs_hidden: false,
             shown: true,
             tick: 0,
-            rng: seed,
-            auto_min,
-            auto_in: 60 * 60,
-            tip: "Stick Duel — võ sĩ stickman".to_string(),
+            tip: "Stick Duel — 2 võ sĩ đánh nhau".to_string(),
             drag: None,
             menu_target: None,
             last_rect: None,
         };
-        app.arena.names = sys::get_setting("Names", 1) != 0;
-        app.arena.roam = sys::get_setting("Roam", 1) != 0;
         app.rebuild_surface();
-        app.update_platforms();
-        // Võ sĩ đã lưu; lần đầu chạy: hai người ngẫu nhiên.
-        let saved: Vec<usize> = (0..MAX_FIGHTERS)
-            .map(|k| sys::get_setting(&format!("F{}", k), 0))
-            .filter(|&v| v > 0 && (v as usize) <= ROSTER.len())
-            .map(|v| v as usize - 1)
-            .collect();
-        if saved.is_empty() {
-            app.add_fighter(None);
-            app.add_fighter(None);
-        } else {
-            for s in saved {
-                app.arena.spawn(s, None, false);
-            }
+        // Bắt đầu ở giữa màn hình.
+        let (w, h, hu) = (app.duel.w, app.duel.h, app.duel.hu);
+        app.duel = Duel::new(w, h, hu, seed);
+        app.duel.names = sys::get_setting("Names", 1) != 0;
+        app.duel.paused = sys::get_setting("Paused", 0) != 0;
+        for i in 0..2 {
+            app.duel.f[i].wins = sys::get_setting(&format!("W{}", i), 0);
         }
         app.tray_icon(NIM_ADD);
         APP.with(|c| *c.borrow_mut() = Some(app));

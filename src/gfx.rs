@@ -25,14 +25,6 @@ pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     m(16) | m(8) | m(0)
 }
 
-pub fn lighten(c: Rgb, t: f32) -> Rgb {
-    mix(c, 0xFFFFFF, t)
-}
-
-pub fn darken(c: Rgb, t: f32) -> Rgb {
-    mix(c, 0x000000, t)
-}
-
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Canvas {
         Canvas { w, h, px: vec![0; (w.max(1) * h.max(1)) as usize], dirty: None, shake: (0.0, 0.0) }
@@ -143,12 +135,6 @@ impl Canvas {
         });
     }
 
-    /// Nét có lõi + quầng sáng (kiểu neon).
-    pub fn neon(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, core: Rgb, glow: Rgb, a: f32) {
-        self.glow_line(x0, y0, x1, y1, r * 4.0, glow, 0.55 * a);
-        self.line(x0, y0, x1, y1, r, core, a);
-    }
-
     pub fn disc(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
         self.fill(cx - r, cy - r, cx + r, cy + r, c, a, false, |px, py| {
             let d = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
@@ -202,6 +188,33 @@ impl Canvas {
             // Đầu vệt (t=1) dày và sáng nhất.
             let w = wd * (0.15 + 0.85 * t);
             (w * 0.5 + 0.5 - (d - r).abs()).clamp(0.0, 1.0) * t.sqrt()
+        });
+    }
+
+    /// Tam giác đặc (khử răng cưa), không phụ thuộc chiều đỉnh.
+    pub fn tri(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), col: Rgb, alpha: f32) {
+        let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        if area.abs() < 0.05 {
+            return;
+        }
+        let (b, c) = if area < 0.0 { (c, b) } else { (b, c) };
+        let edges = [(a, b), (b, c), (c, a)].map(|(p, q)| {
+            let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+            let l = (dx * dx + dy * dy).sqrt().max(1e-4);
+            (p, dx / l, dy / l)
+        });
+        let x0 = a.0.min(b.0).min(c.0);
+        let y0 = a.1.min(b.1).min(c.1);
+        let x1 = a.0.max(b.0).max(c.0);
+        let y1 = a.1.max(b.1).max(c.1);
+        self.fill(x0, y0, x1, y1, col, alpha, false, |px, py| {
+            let mut m = f32::MAX;
+            for (p, dx, dy) in edges {
+                // Khoảng cách có dấu tới cạnh, dương = bên trong.
+                let d = (px - p.0) * dy - (py - p.1) * dx;
+                m = m.min(-d);
+            }
+            (m + 0.5).clamp(0.0, 1.0)
         });
     }
 
