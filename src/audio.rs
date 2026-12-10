@@ -35,7 +35,7 @@ impl Meter {
     pub fn peak(&mut self) -> f32 {
         self.calls += 1;
         // Mở lại định kỳ để theo kịp khi đổi loa/tai nghe mặc định.
-        if self.calls % 300 == 0 {
+        if self.calls.is_multiple_of(300) {
             self.meter = Self::open();
         }
         match &self.meter {

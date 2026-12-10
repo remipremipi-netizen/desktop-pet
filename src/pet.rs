@@ -914,7 +914,7 @@ impl Pet {
             if top >= prev_feet - 0.5
                 && top <= feet
                 && plat_ok(w.plats, i, cx, &self.area)
-                && best.map_or(true, |(t, _)| top < t)
+                && best.is_none_or(|(t, _)| top < t)
             {
                 best = Some((
                     top,
@@ -928,7 +928,7 @@ impl Pet {
             }
         }
         let floor = self.area.bottom as f32;
-        if feet >= floor && best.map_or(true, |(t, _)| floor < t) {
+        if feet >= floor && best.is_none_or(|(t, _)| floor < t) {
             best = Some((floor, Support::Floor));
         }
         match best {
@@ -1640,7 +1640,10 @@ impl Pet {
         }
         if self.pending.is_some()
             && self.grounded()
-            && !matches!(self.state, State::Hide | State::Eat | State::Notice)
+            && !matches!(
+                self.state,
+                State::Hide | State::Eat | State::Notice | State::Angry | State::Boop | State::Wrestle | State::Lick | State::Stalk
+            )
         {
             if let Some((kind, text)) = self.pending.take() {
                 self.start_notice(kind, &text);
@@ -1651,7 +1654,7 @@ impl Pet {
         self.area = area;
         self.monitor = mon;
 
-        if self.tick % 120 == 0 {
+        if self.tick.is_multiple_of(120) {
             unsafe {
                 SetWindowPos(
                     self.hwnd,
@@ -1769,7 +1772,7 @@ impl Pet {
                 ev = self.tick_timer(w);
             }
             State::Belly => {
-                if self.tick % 40 == 0 && self.hover > 0 {
+                if self.tick.is_multiple_of(40) && self.hover > 0 {
                     self.spawn_heart();
                 }
                 self.timer -= 1;
@@ -1778,11 +1781,11 @@ impl Pet {
                 }
             }
             State::Rub => {
-                if self.tick % 35 == 0 {
+                if self.tick.is_multiple_of(35) {
                     self.spawn_heart();
                     self.cheer(0.3);
                 }
-                if self.tick % 60 == 0 {
+                if self.tick.is_multiple_of(60) {
                     self.stat_q.push(Stat::Pet);
                 }
                 self.timer -= 1;
@@ -1805,7 +1808,7 @@ impl Pet {
             }
             State::Sulk => {
                 self.timer -= 1;
-                if self.tick % 400 == 0 && self.rand(0, 2) == 0 {
+                if self.tick.is_multiple_of(400) && self.rand(0, 2) == 0 {
                     self.chat_now(SAY_SULK);
                 }
                 if self.timer <= 0 {
@@ -1814,7 +1817,7 @@ impl Pet {
                 }
             }
             State::Proud => {
-                if self.tick % 50 == 0 {
+                if self.tick.is_multiple_of(50) {
                     self.spawn_heart();
                 }
                 self.timer -= 1;
@@ -1825,7 +1828,7 @@ impl Pet {
             State::Boop | State::Wrestle | State::Lick => self.update_social(w),
             State::Block => {
                 self.timer -= 1;
-                if self.tick % 70 == 0 {
+                if self.tick.is_multiple_of(70) {
                     self.spawn_heart();
                 }
                 if self.timer <= 0 || self.support == Support::Floor {
@@ -1833,20 +1836,20 @@ impl Pet {
                 }
             }
             State::Loaf => {
-                if self.tick % 90 == 0 && self.rand(0, 3) == 0 {
+                if self.tick.is_multiple_of(90) && self.rand(0, 3) == 0 {
                     let (zx, zy) = self.body_px(11.0, 1.0, false);
                     self.spawn(PKind::Zzz, zx, zy, 0.0, -0.4 * sf, 90);
                 }
                 ev = self.tick_timer(w);
             }
             State::Scratch => {
-                if self.tick % 6 == 0 {
+                if self.tick.is_multiple_of(6) {
                     let rr = self.randf(-2.0, 6.0);
                     let (cx, cy) = self.body_px(14.5, rr, self.dir < 0);
                     let vx = -self.dir as f32 * self.randf(0.2, 0.8) * sf;
                     self.spawn(PKind::Dust, cx, cy, vx, 0.3 * sf, 20);
                 }
-                if self.tick % 20 == 0 {
+                if self.tick.is_multiple_of(20) {
                     let rr = self.randf(0.0, 4.0);
                     let (cx, cy) = self.body_px(14.0, rr, self.dir < 0);
                     self.spawn(PKind::Claw, cx, cy, 0.0, 0.0, 50);
@@ -1860,7 +1863,7 @@ impl Pet {
             State::Box => {
                 // Thỉnh thoảng thụt hẳn xuống rồi ló lên nhìn quanh.
                 self.timer -= 1;
-                if self.tick % 240 == 0 {
+                if self.tick.is_multiple_of(240) {
                     self.phase = (self.phase + 1) % 3;
                 }
                 let near = (self.cursor.x as f32 - self.cx()).abs() < 40.0 * sf
@@ -1921,14 +1924,14 @@ impl Pet {
                 }
             }
             State::Dance => {
-                if self.tick % 30 == 0 {
+                if self.tick.is_multiple_of(30) {
                     let side = if self.rand(0, 2) == 0 { -1.0 } else { 15.0 };
                     let (nx, ny) = self.body_px(side, 0.0, false);
                     self.spawn(PKind::Note, nx, ny, 0.0, -0.6 * sf, 80);
                 }
             }
             State::Sleep => {
-                if self.tick % 50 == 0 {
+                if self.tick.is_multiple_of(50) {
                     let (zx, zy) = self.body_px(11.0, 2.0, false);
                     self.spawn(PKind::Zzz, zx, zy, 0.0, -0.45 * sf, 110);
                 }
@@ -2023,10 +2026,10 @@ impl Pet {
             State::Eat => {
                 self.timer -= 1;
                 if self.phase == 0 {
-                    if self.tick % 8 == 0 {
+                    if self.tick.is_multiple_of(8) {
                         let (mx, my) = self.body_px(7.0, 6.0, false);
                         let vx = self.randf(-1.0, 1.0) * sf;
-                        self.spawn(PKind::Crumb, mx, my, vx, -1.0 * sf, 30);
+                        self.spawn(PKind::Crumb, mx, my, vx, -sf, 30);
                     }
                     if self.timer <= 0 {
                         self.phase = 1;
@@ -2122,10 +2125,10 @@ impl Pet {
             State::PlayBall => ev = self.update_play(w),
             State::Notice => {
                 self.timer -= 1;
-                if self.tick % 60 == 0 {
+                if self.tick.is_multiple_of(60) {
                     self.spawn_heart();
                 }
-                if self.notice_icon == Notice::Lixi && self.tick % 25 == 0 {
+                if self.notice_icon == Notice::Lixi && self.tick.is_multiple_of(25) {
                     self.firework();
                 }
                 if self.timer <= 0 {
@@ -2182,7 +2185,7 @@ impl Pet {
                 self.say(&format!("{} giờ rồi đó!", w.hour));
             }
         }
-        if w.heavy && self.tick % 45 == 0 && self.state != Sleep && self.state != Hide {
+        if w.heavy && self.tick.is_multiple_of(45) && self.state != Sleep && self.state != Hide {
             let (sx, sy) = self.body_px(11.5, 0.0, false);
             self.spawn(PKind::Sweat, sx, sy, 0.4 * sf, -0.8 * sf, 40);
         }
@@ -2246,17 +2249,17 @@ impl Pet {
         let width = (GW as f32) * s;
         let top = self.y - (BODY_Y as f32 - 5.0) * s;
         match self.weather {
-            Weather::Rain if self.tick % 3 == 0 => {
+            Weather::Rain if self.tick.is_multiple_of(3) => {
                 let x = self.cx() + self.randf(-6.0, 6.0) * s;
                 self.spawn(PKind::Rain, x, top, 0.0, 4.5 * sf, 40);
             }
-            Weather::Snow if self.tick % 7 == 0 => {
+            Weather::Snow if self.tick.is_multiple_of(7) => {
                 let x = left + self.randf(0.0, width);
                 self.spawn(PKind::Snow, x, top - 4.0 * s, 0.0, 0.7 * sf, 160);
             }
             _ => {}
         }
-        if self.is_sad() && self.state == State::Idle && self.tick % 90 == 0 {
+        if self.is_sad() && self.state == State::Idle && self.tick.is_multiple_of(90) {
             let (tx, ty) = self.body_px(4.0, 4.0, false);
             self.spawn(PKind::Sweat, tx, ty, 0.0, 0.5 * sf, 35);
         }
@@ -2411,12 +2414,12 @@ impl Pet {
             if (dx.abs() > touch * 0.7 || lunge < 0.0) && dx.abs() < touch * 2.0 {
                 self.walk_step(lunge * 1.6 * sf);
             }
-            if self.tick % 10 == 0 {
+            if self.tick.is_multiple_of(10) {
                 let (px, py) = (self.cx() + dx / 2.0, self.feet() - 2.0 * s);
                 let vx = self.randf(-1.5, 1.5) * sf;
-                self.spawn(PKind::Dust, px, py, vx, -1.0 * sf, 25);
+                self.spawn(PKind::Dust, px, py, vx, -sf, 25);
             }
-        } else if self.tick % 45 == 0 {
+        } else if self.tick.is_multiple_of(45) {
             let (hx, hy) = (self.cx() + dx / 2.0, self.y);
             self.spawn(PKind::Heart, hx, hy, 0.0, -0.8 * sf, 70);
         }
@@ -2769,7 +2772,7 @@ impl Pet {
         };
         let open = |l: i32| if blink { Eyes::Closed } else { Eyes::Open(l) };
         let pant = if self.heavy && self.grounded() && self.state != State::Sleep {
-            if (tick / 10) % 2 == 0 {
+            if (tick / 10).is_multiple_of(2) {
                 Mouth::Open
             } else {
                 Mouth::Line
@@ -2808,7 +2811,7 @@ impl Pet {
             }
             State::Loaf => {
                 sit(&mut cv);
-                let eyes = if self.purring || (tick / 150) % 3 != 0 {
+                let eyes = if self.purring || !(tick / 150).is_multiple_of(3) {
                     Eyes::Closed
                 } else {
                     open(look)
@@ -2817,7 +2820,7 @@ impl Pet {
             }
             State::Groom => {
                 sit(&mut cv);
-                if (tick / 120) % 2 == 0 {
+                if (tick / 120).is_multiple_of(2) {
                     groom(&mut cv, tick);
                 } else {
                     front(&mut cv, &LEGS_A, false, open(look), Mouth::None);
@@ -2842,7 +2845,7 @@ impl Pet {
             }
             State::Stalk => {
                 // Ngoáy mông trước khi vồ.
-                if self.timer < 40 && (tick / 3) % 2 == 0 {
+                if self.timer < 40 && (tick / 3).is_multiple_of(2) {
                     shake = if flip { 1 } else { -1 };
                 }
                 side_cat(&mut cv, 0, flip, true, tick, true);
@@ -2905,7 +2908,7 @@ impl Pet {
             }
             State::Knock => {
                 side_body(&mut cv, flip, !blink);
-                let poke = self.phase == 0 && (tick / 12) % 2 == 0;
+                let poke = self.phase == 0 && (tick / 12).is_multiple_of(2);
                 paw_reach(&mut cv, flip, poke || (self.phase == 1 && self.timer > 30));
                 if self.phase == 0 {
                     knock_cup(&mut cv, flip, poke);
@@ -2914,7 +2917,7 @@ impl Pet {
             }
             State::Eat => {
                 sit(&mut cv);
-                let chew = if self.phase == 1 || (tick / 8) % 2 == 0 {
+                let chew = if self.phase == 1 || (tick / 8).is_multiple_of(2) {
                     Mouth::Open
                 } else {
                     Mouth::Line
@@ -2936,7 +2939,7 @@ impl Pet {
                 }
             }
             State::Dance => {
-                let beat = (tick / 12) % 2 == 0;
+                let beat = (tick / 12).is_multiple_of(2);
                 if beat {
                     cv.oy -= s;
                 }
@@ -2949,13 +2952,13 @@ impl Pet {
             State::Fish => {
                 // Ngồi rình bể cá, khều nước.
                 side_body(&mut cv, flip, !blink || self.phase == 1);
-                paw_dip(&mut cv, flip, self.phase == 1 && (tick / 5) % 2 == 0);
+                paw_dip(&mut cv, flip, self.phase == 1 && (tick / 5).is_multiple_of(2));
                 fish_bowl(&mut cv, flip, tick, self.phase != 2, self.phase == 1);
                 cap.1 = flip;
             }
             State::Sneeze => {
                 if self.timer < 25 {
-                    shake = if tick % 2 == 0 { 1 } else { -1 };
+                    shake = if tick.is_multiple_of(2) { 1 } else { -1 };
                 }
                 side(&mut cv, 0, flip, false);
                 cap.1 = flip;
@@ -2987,8 +2990,8 @@ impl Pet {
                 front(&mut cv, &LEGS_A, false, Eyes::Closed, Mouth::None);
             }
             State::Angry => {
-                if (tick / 2) % 2 == 0 {
-                    shake = if tick % 4 == 0 { 1 } else { -1 };
+                if (tick / 2).is_multiple_of(2) {
+                    shake = if tick.is_multiple_of(4) { 1 } else { -1 };
                 }
                 arch_angry(&mut cv, flip, tick);
                 cap.1 = flip;
@@ -2998,7 +3001,7 @@ impl Pet {
             }
             State::Proud => {
                 sit(&mut cv);
-                let eyes = if (tick / 90) % 3 == 0 { open(0) } else { Eyes::Closed };
+                let eyes = if (tick / 90).is_multiple_of(3) { open(0) } else { Eyes::Closed };
                 front(&mut cv, &LEGS_A, false, eyes, Mouth::None);
                 if self.phase == 1 {
                     trophy_mouse(&mut cv);
@@ -3013,7 +3016,7 @@ impl Pet {
                 let hop = if self.phase == 1 { (((tick as f32) * 0.25).sin().abs() * 3.0 * s as f32) as i32 } else { 0 };
                 cv.oy -= hop;
                 side(&mut cv, 1 + ((tick / 2) % 8) as usize, flip, true);
-                if self.phase == 1 && (tick / 8) % 2 == 0 {
+                if self.phase == 1 && (tick / 8).is_multiple_of(2) {
                     paw_reach(&mut cv, flip, true);
                 }
                 cv.oy += hop;
@@ -3024,13 +3027,13 @@ impl Pet {
                     side(&mut cv, 1 + ((tick / 3) % 8) as usize, flip, !blink);
                 } else {
                     side_body(&mut cv, flip, false);
-                    tongue_side(&mut cv, flip, (tick / 10) % 2 == 0);
+                    tongue_side(&mut cv, flip, (tick / 10).is_multiple_of(2));
                 }
                 cap.1 = flip;
             }
             State::Block => {
                 sit(&mut cv);
-                let eyes = if (tick / 120) % 2 == 0 { Eyes::Closed } else { open(look) };
+                let eyes = if (tick / 120).is_multiple_of(2) { Eyes::Closed } else { open(look) };
                 front(&mut cv, &LEGS_LOAF, false, eyes, Mouth::None);
             }
             State::Notice => {

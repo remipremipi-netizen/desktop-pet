@@ -130,7 +130,7 @@ impl Stats {
         st
     }
 
-    fn save(&self) {
+    pub fn save(&self) {
         for (i, (_, key)) in STATS.iter().enumerate() {
             sys::set_setting(key, self.counts[i]);
         }
@@ -209,7 +209,7 @@ impl Stats {
             }
         }
         // Vuốt ve tính từng giây: lưu thưa thôi.
-        if s != Stat::Pet || self.counts[1] % 10 == 0 || !msgs.is_empty() {
+        if s != Stat::Pet || self.counts[1].is_multiple_of(10) || !msgs.is_empty() {
             self.save();
         }
         msgs

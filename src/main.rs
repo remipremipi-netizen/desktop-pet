@@ -1,4 +1,5 @@
 // Desktop Cat: những chú mèo pixel sống trên màn hình Windows.
+#![allow(clippy::too_many_arguments)]
 // Chạy bằng quyền người dùng thường (không cần admin); cài đặt/tự khởi động chỉ dùng HKCU.
 //
 // Chuột trái: kéo thả / ném (bấm nhẹ để nhảy). Chuột phải: menu hành động.
@@ -536,7 +537,7 @@ impl App {
         let sec = self.seconds;
         let now = sys::now();
 
-        if sec % 5 == 0 {
+        if sec.is_multiple_of(5) {
             self.load_schedule(false);
         }
         self.stats.new_day(now.ymd());
@@ -654,22 +655,32 @@ impl App {
 
         if sec % 60 == 30 {
             self.auto_weather(&now);
-            // Lưu chỉ số của con đầu tiên.
-            if let Some(p) = self.pets.iter().find(|p| p.parent.is_none()) {
-                sys::set_setting("Hunger", p.hunger as u32);
-                sys::set_setting("Joy", p.joy as u32);
-            }
+            self.save_pet();
         }
+    }
+
+    /// Lưu chỉ số no/vui của con đầu tiên.
+    fn save_pet(&self) {
+        if let Some(p) = self.pets.iter().find(|p| p.parent.is_none()) {
+            sys::set_setting("Hunger", p.hunger as u32);
+            sys::set_setting("Joy", p.joy as u32);
+        }
+    }
+
+    /// Lưu hết trước khi thoát (thống kê vuốt ve chỉ lưu thưa khi đang chạy).
+    fn save_state(&self) {
+        self.save_pet();
+        self.stats.save();
     }
 
     fn tick(&mut self) {
         self.tick += 1;
         let t = self.tick;
-        if t % 30 == 0 {
+        if t.is_multiple_of(30) {
             self.fs_hidden = sys::foreground_fullscreen();
             self.apply_visibility();
         }
-        if t % 60 == 0 {
+        if t.is_multiple_of(60) {
             self.timers();
             self.checks();
         }
@@ -679,7 +690,7 @@ impl App {
         if t % 10 == 1 {
             self.plats = sys::enum_windows();
         }
-        if t % 6 == 0 {
+        if t.is_multiple_of(6) {
             let peak = self.meter.peak();
             let loud = if peak > 0.02 { 1.0 } else { 0.0 };
             self.music_score = self.music_score * 0.85 + loud * 0.15;
@@ -816,19 +827,21 @@ impl App {
                     let r = (self.rng >> 7) % 100;
                     self.rng = self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                     let nap = if night { 30 } else { 8 };
+                    // Mẹ-con dành 35% cho liếm lông; phần còn lại chia đều như hai con lớn.
+                    let base = if family { 35 } else { 0 };
                     if family && r < 35 {
                         let (mom, kid, kid_cx) = if b.parent == Some(aid) { (a, b, bcx) } else { (b, a, acx) };
                         let kid_id = kid.id;
                         mom.start_lick(kid_id, kid_cx);
                         kid.start_bliss(420);
-                    } else if r < 35 + nap {
+                    } else if r < base + nap {
                         let n = 900 + (r as i32) * 20;
                         a.start_nap(n);
                         b.start_nap(n);
-                    } else if r < 65 + nap / 2 {
+                    } else if r < base + nap + 30 {
                         a.start_wrestle(bid, bcx);
                         b.start_wrestle(aid, acx);
-                    } else if family || r < 85 {
+                    } else if family || r < nap + 55 {
                         a.start_boop(bid, bcx);
                         b.start_boop(aid, acx);
                     } else {
@@ -1533,9 +1546,19 @@ unsafe extern "system" fn tray_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             });
             0
         }
+        WM_ENDSESSION => {
+            // Tắt máy / đăng xuất: có thể không kịp nhận WM_DESTROY, lưu luôn.
+            if wp != 0 {
+                with_app(|a| a.save_state());
+            }
+            0
+        }
         WM_DESTROY => {
             KillTimer(hwnd, 1);
-            with_app(|a| a.tray_icon(NIM_DELETE));
+            with_app(|a| {
+                a.tray_icon(NIM_DELETE);
+                a.save_state();
+            });
             PostQuitMessage(0);
             0
         }
