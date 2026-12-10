@@ -11,7 +11,8 @@ pub const SCARF: [Rgb; 2] = [0xE8322E, 0x2F8BFF];
 const INK: Rgb = 0x121215;
 const RIM: Rgb = 0xF2F2F2;
 const GRAV: f32 = 0.0105;
-pub const HP: f32 = 100.0;
+/// Máu tối đa (trâu: một hiệp kéo dài khoảng 1,5–2 phút).
+pub const HP: f32 = 300.0;
 
 // ---- Tư thế bổ sung (độ; 0 = phía trước, 90 = xuống, -90 = lên) ----
 pub const ROUND_WIND: Pose = [-100.0, 0.0, 160.0, 120.0, 80.0, 40.0, 95.0, 90.0, -30.0, 100.0, 0.0, 0.0];
@@ -947,6 +948,15 @@ impl Duel {
                         f.b.target[sk::TH_B] += 5.0 * b;
                         f.b.target[sk::SH_B] -= 9.0 * b;
                         f.b.target[TORSO] += 2.0 * b;
+                        // Máu thấp: thở dốc, gù lưng, tay buông.
+                        let tired = (1.0 - f.hp / (HP * 0.3)).clamp(0.0, 1.0);
+                        if tired > 0.0 {
+                            let br = (f.t as f32 * 0.09).sin();
+                            f.b.target[TORSO] += tired * (14.0 + 4.0 * br);
+                            f.b.target[sk::TILT] += tired * 10.0;
+                            f.b.target[sk::UA_F] += tired * 25.0;
+                            f.b.target[sk::UA_B] += tired * 20.0;
+                        }
                     }
                     if !f.ko {
                         f.b.face = toward;
@@ -1483,7 +1493,7 @@ impl Duel {
             return;
         }
         // Máu thấp / tính cách thủ: đỡ nhiều hơn. Đòn nặng dễ phá thủ: ưu tiên né.
-        let careful = if f.style == 1 { 0.08 } else { 0.0 } + if f.hp < 35.0 { 0.1 } else { 0.0 };
+        let careful = if f.style == 1 { 0.08 } else { 0.0 } + if f.hp < HP * 0.35 { 0.1 } else { 0.0 };
         let (pg, ph, pd) = if mv.heavy { (0.14, 0.08, 0.18) } else { (0.27, 0.05, 0.08) };
         let (pg, ph, pd) = (pg + careful, ph, pd + careful * 0.5);
         if f.en >= 15.0 && r2 < 0.06 + careful * 0.3 {
@@ -2983,7 +2993,7 @@ impl Duel {
             }
             return self.apply_hit(a, d, dir, dmg * 1.4, (kb.0 + 0.05, kb.1 - 0.08), true, true, at, true, freeze.max(6));
         }
-        if !in_dom && self.f[d].subst_cd == 0 && !matches!(self.f[d].st, St::Air) && r1 < 0.14 && self.f[d].hp < 85.0 {
+        if !in_dom && self.f[d].subst_cd == 0 && !matches!(self.f[d].st, St::Air) && r1 < 0.14 && self.f[d].hp < HP * 0.85 {
             let (x, y) = (self.f[d].b.x, self.f[d].b.y);
             self.smoke(x, y - hu * 0.5);
             self.fx.push(fx(FxK::Log { vy: -hu * 0.03, rot: 0.0, gy: y }, x, y - hu * 0.5, 50));
@@ -3684,7 +3694,7 @@ impl Duel {
     pub fn demo_hit(&mut self, heavy: bool) {
         let (a, d) = (0, 1);
         let hu = self.hu;
-        self.f[d].hp = 100.0;
+        self.f[d].hp = HP;
         self.f[d].subst_cd = 999;
         let at = (self.f[d].b.x - hu * 0.1, self.f[d].b.y - hu * 0.6);
         self.apply_hit(a, d, 1.0, if heavy { 10.0 } else { 3.0 }, (0.05, -0.05), heavy, false, at, true, 0);
@@ -4284,7 +4294,7 @@ impl Duel {
             o_corner: g.b.x < 1.2 * hu || g.b.x > self.w - 1.2 * hu,
             threat,
             zone,
-            reflex: base + if f.hp < 35.0 { 0.06 } else { 0.0 },
+            reflex: base + if f.hp < HP * 0.35 { 0.06 } else { 0.0 },
             zoner: f.hurt_proj > f.hurt_melee * 1.5 + 10.0,
         }
     }
@@ -4343,7 +4353,7 @@ fn skill_score(s: Sk, f: &Fighter, v: &View) -> f32 {
     let melee_ok = v.same && !v.o_air;
     let mut sc: f32 = match s {
         Sk::Domain => {
-            if v.o_hp > 25.0 {
+            if v.o_hp > HP * 0.25 {
                 2.5
             } else {
                 0.8
@@ -4625,7 +4635,7 @@ fn decide(f: &mut Fighter, v: &View, r: [f32; 4]) -> Act {
         }
     }
     // Máu thấp, hết khí: lùi ra hồi khí.
-    if f.hp < 30.0 && f.en < 25.0 && v.o_hp > f.hp && d < 2.5 && r[1] < 0.35 {
+    if f.hp < HP * 0.3 && f.en < 25.0 && v.o_hp > f.hp && d < 2.5 && r[1] < 0.35 {
         return Act::Hop;
     }
     // Lam Vũ giữ khoảng cách để bắn.

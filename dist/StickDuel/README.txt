@@ -1,4 +1,4 @@
-STICK DUEL v2.5 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.6 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -6,7 +6,8 @@ Không cần quyền admin. Có 2 cách dùng:
 2. Cài đặt: bấm đúp install.cmd (gỡ: uninstall.cmd).
 
 Hai võ sĩ nét mực đứng trên taskbar và TỰ ĐỘNG đánh nhau liên tục:
-- Hỏa Phong (khăn đỏ) và Lam Vũ (khăn xanh). Không có thanh máu.
+- Hỏa Phong (khăn đỏ) và Lam Vũ (khăn xanh). Không hiện thanh máu nhưng máu rất trâu:
+  mỗi hiệp kéo dài khoảng 1-2 phút. Máu thấp thì võ sĩ thở dốc, gù lưng.
 - Đòn nhanh: đấm, đá, đá vòng, đá chẻ, quét chân, gối, phi cước, hất tung,
   vệt chém, chớp đỏ khi trúng đòn, bụi khói, lộn người tiếp đất, đỡ đòn.
 - Không hiện chữ trên màn hình. Bị hạ: người thắng ăn mừng, vài giây sau đánh hiệp mới.
