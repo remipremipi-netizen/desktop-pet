@@ -315,6 +315,8 @@ pub struct Pet {
     pub sad_timer: i32,
     /// Đang được vuốt ve (rê chuột lên người).
     purring: bool,
+    /// Vừa nhận lệnh từ menu: tạm không tự chọn nằm khoanh / ngủ / chui hộp.
+    cmd_cd: i32,
 }
 
 impl Drop for Pet {
@@ -428,6 +430,7 @@ impl Pet {
                 kick_cd: 0,
                 sad_timer: 0,
                 purring: false,
+                cmd_cd: 0,
             };
             pet.render();
             if show {
@@ -855,7 +858,8 @@ impl Pet {
         let h = (self.feet() - target_feet).max(0.0);
         let extra = 14.0 * sf;
         let vy0 = -(2.0 * g * (h + extra)).sqrt();
-        let t = -vy0 / g + (2.0 * extra / g).sqrt();
+        let drop = extra + (target_feet - self.feet()).max(0.0);
+        let t = -vy0 / g + (2.0 * drop / g).sqrt();
         self.face(tx);
         self.state = State::Fall;
         self.vy = vy0;
@@ -910,23 +914,35 @@ impl Pet {
         let feet = self.feet();
         let bw = self.box_px().0;
         let cx = self.cx();
+        let cur = self.support.key();
         let mut cands: Vec<(f32, f32)> = Vec::new();
         for (i, p) in w.plats.iter().enumerate() {
             let r = p.rect;
+            if p.hwnd as isize == cur || r.right - r.left < (bw * 1.5) as i32 {
+                continue;
+            }
+            // Cao hơn chỗ đang đứng, hoặc (đang ở trên cửa sổ) thấp hơn để nhảy xuống.
             let rise = feet - r.top as f32;
-            if rise < 40.0 * sf || rise > 520.0 * sf {
+            if rise.abs() < 20.0 * sf || (rise < 0.0 && cur == 0) {
                 continue;
             }
-            let tx = cx.clamp(r.left as f32 + bw, r.right as f32 - bw);
-            if (tx - cx).abs() > 600.0 * sf || !plat_ok(w.plats, i, tx, &self.area) {
-                continue;
+            let (l, rr) = (r.left as f32 + bw / 2.0, r.right as f32 - bw / 2.0);
+            // Thử vài chỗ dọc mép trên (chỗ gần nhất trước), bỏ chỗ bị cửa sổ khác che.
+            let xs = [cx.clamp(l, rr), (l + rr) / 2.0, l, rr];
+            if let Some(&tx) = xs.iter().find(|&&x| plat_ok(w.plats, i, x, &self.area)) {
+                cands.push((tx, r.top as f32));
             }
-            cands.push((tx, r.top as f32));
         }
         if cands.is_empty() {
             return false;
         }
-        let k = self.rand(0, cands.len() as i32) as usize;
+        // Ưu tiên cửa sổ gần.
+        cands.sort_by(|a, b| {
+            let da = (a.0 - cx).abs() + (a.1 - feet).abs();
+            let db = (b.0 - cx).abs() + (b.1 - feet).abs();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let k = self.rand(0, cands.len().min(3) as i32) as usize;
         let (tx, top) = cands[k];
         self.jump_to(tx, top);
         true
@@ -990,21 +1006,31 @@ impl Pet {
             tet: self.tet,
             ball: None,
         };
+        self.cmd_cd = 900;
+        self.hover = -120;
+        self.purring = false;
         match a {
             Action::Parachute => self.respawn_top(),
             Action::Jump => self.jump(),
-            Action::Climb if on_ground && self.support == Support::Floor => {
-                let mid = (self.area.left + self.area.right) as f32 / 2.0;
-                self.start(State::Walk, 2000, 3000);
-                self.dir = if self.cx() > mid { 1 } else { -1 };
+            Action::Climb if on_ground && self.support == Support::Floor => self.run_to_wall(),
+            Action::Climb => {
+                // Đang trên cửa sổ / đang bay: nhảy xuống đất trước rồi chạy ra tường.
                 self.want_climb = true;
+                if on_ground {
+                    let d = self.dir as f32;
+                    let sf = self.sf();
+                    self.fall_off(d * 1.5 * sf, -3.0 * sf);
+                }
             }
             Action::JumpWindow if on_ground => {
-                self.try_jump_window(&w);
+                if !self.try_jump_window(&w) {
+                    self.say("Không thấy cửa sổ nào nhảy lên được... (cửa sổ phóng to hết màn hình thì tớ không đứng được)");
+                }
             }
             Action::Hide if on_ground && self.support == Support::Floor && self.taskbar_below() => {
                 self.start(State::Hide, 300, 500)
             }
+            Action::Hide if !self.taskbar_below() => self.say("Không có taskbar ở dưới để trốn rồi~"),
             Action::ChaseCursor if on_ground => {
                 self.start(State::Chase, 400, 600);
                 self.target = None;
@@ -1028,6 +1054,14 @@ impl Pet {
     fn start_fish(&mut self) {
         self.start(State::Fish, 180, 500);
         self.timer2 = self.rand(900, 1800);
+    }
+
+    /// Chạy nhanh ra bức tường gần nhất để leo.
+    fn run_to_wall(&mut self) {
+        let mid = (self.area.left + self.area.right) as f32 / 2.0;
+        self.start(State::Walk, 3000, 3001);
+        self.dir = if self.cx() > mid { 1 } else { -1 };
+        self.want_climb = true;
     }
 
     fn start_groom(&mut self) {
@@ -1058,7 +1092,7 @@ impl Pet {
     }
 
     fn start_loaf(&mut self) {
-        self.start(State::Loaf, 500, 1100);
+        self.start(State::Loaf, 300, 700);
         if self.rand(0, 2) == 0 {
             self.chat_auto(SAY_LOAF);
         }
@@ -1086,6 +1120,7 @@ impl Pet {
         let has_baby = w.pets.iter().any(|p| p.parent == Some(self.id));
 
         let on_window = !on_floor;
+        let lazy_ok = self.cmd_cd == 0;
         #[derive(Clone, Copy)]
         enum A {
             Walk,
@@ -1112,7 +1147,16 @@ impl Pet {
             (28, A::Walk),
             (12, A::Idle),
             (4, A::Jump),
-            (if w.night { 25 } else { 8 }, A::Sleep),
+            (
+                if !lazy_ok {
+                    0
+                } else if w.night {
+                    25
+                } else {
+                    6
+                },
+                A::Sleep,
+            ),
             (3, A::Wave),
             (2, A::Parachute),
             (6, A::ChaseCursor),
@@ -1139,9 +1183,16 @@ impl Pet {
             (if w.ball.is_some() { 30 } else { 0 }, A::PlayBall),
             (6, A::Groom),
             (if on_floor { 4 } else { 0 }, A::Scratch),
-            (if on_floor { 3 } else { 0 }, A::Box),
+            (if on_floor && lazy_ok { 3 } else { 0 }, A::Box),
             (if on_window && !baby { 6 } else { 0 }, A::Knock),
-            (if on_window { 18 } else { 4 }, A::Loaf),
+            (
+                match (lazy_ok, on_window) {
+                    (false, _) => 0,
+                    (true, true) => 7,
+                    (true, false) => 2,
+                },
+                A::Loaf,
+            ),
         ];
         let total: i32 = table.iter().map(|(wt, _)| *wt).sum();
         let mut r = self.rand(0, total);
@@ -1247,6 +1298,9 @@ impl Pet {
         }
         if self.kick_cd > 0 {
             self.kick_cd -= 1;
+        }
+        if self.cmd_cd > 0 {
+            self.cmd_cd -= 1;
         }
         // Đói dần sau ~5 giờ, buồn dần sau ~4 giờ không ai chơi cùng.
         self.hunger = (self.hunger + 100.0 / (5.0 * 3600.0 * 60.0)).min(100.0);
@@ -1381,7 +1435,9 @@ impl Pet {
                 }
             }
             State::Walk => {
-                let sp = if self.heavy || self.hunger > 80.0 || self.is_sad() {
+                let sp = if self.want_climb {
+                    3.0
+                } else if self.heavy || self.hunger > 80.0 || self.is_sad() {
                     0.6
                 } else {
                     1.0
@@ -1687,6 +1743,9 @@ impl Pet {
     fn land(&mut self) {
         self.state = State::Land;
         self.timer = 8;
+        if self.want_climb && self.support == Support::Floor {
+            self.run_to_wall();
+        }
     }
 
     /// Những thứ có thể "ngắt ngang" khi đang đứng: nhạc, biển báo giờ, mồ hôi, con theo mẹ.
@@ -2153,7 +2212,7 @@ impl Pet {
                 front(&mut cv, legs, false, Eyes::Closed, Mouth::Open);
             }
             State::Walk | State::Chase | State::Flee | State::Follow => {
-                let div = if matches!(self.state, State::Walk | State::Follow) {
+                let div = if matches!(self.state, State::Walk | State::Follow) && !self.want_climb {
                     6
                 } else {
                     3
