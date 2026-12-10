@@ -50,6 +50,8 @@ pub enum State {
     PlayBall,
     /// Nặn người tuyết (khi có tuyết).
     Snowman,
+    /// Con nhỏ ngồi ghế sau xe bố/mẹ (cửa sổ riêng của nó để trống, xe vẽ hộ).
+    Ride,
 }
 
 /// Thời tiết hiện tại.
@@ -197,6 +199,10 @@ pub struct PetInfo {
     pub cx: f32,
     pub feet: f32,
     pub grounded: bool,
+    pub dir: i32,
+    pub color: usize,
+    pub driving: bool,
+    pub riding: bool,
 }
 
 pub struct World<'a> {
@@ -314,6 +320,8 @@ pub struct Pet {
     /// Còn buồn bao nhiêu khung hình (ví dụ khi mất mạng).
     pub sad_timer: i32,
     snowman: i32,
+    /// Màu con nhỏ đang ngồi ghế sau (khi lái xe).
+    passenger: Option<usize>,
 }
 
 impl Drop for Pet {
@@ -432,6 +440,7 @@ impl Pet {
                 kick_cd: 0,
                 sad_timer: 0,
                 snowman: 0,
+                passenger: None,
             };
             pet.render();
             if show {
@@ -549,6 +558,10 @@ impl Pet {
             cx: self.cx(),
             feet: self.feet(),
             grounded: self.grounded(),
+            dir: self.dir,
+            color: self.color,
+            driving: self.state == State::Drive,
+            riding: self.state == State::Ride,
         }
     }
 
@@ -1321,7 +1334,7 @@ impl Pet {
             && (c.x as f32) <= self.x + bw
             && (c.y as f32) >= self.y
             && (c.y as f32) <= self.y + bh;
-        if over && !self.dragging {
+        if over && !self.dragging && self.state != State::Ride {
             self.hover += 1;
             if self.hover == 50 {
                 let t = self.status_text();
@@ -1651,6 +1664,16 @@ impl Pet {
             }
             State::Beach => self.update_beach(),
             State::Drive => {
+                let rider = w
+                    .pets
+                    .iter()
+                    .find(|p| p.parent == Some(self.id) && p.riding)
+                    .map(|p| p.color);
+                if rider.is_some() && self.passenger.is_none() {
+                    self.chat_now(&["Lên xe nào con!", "Thắt dây an toàn nhé!", "Cả nhà đi chơi!"]);
+                    self.cheer(5.0);
+                }
+                self.passenger = rider;
                 let fast = if self.hunger > 80.0 { 1.4 } else { 2.2 };
                 if let Some(side) = self.walk_step(fast * sf) {
                     self.dir = -side;
@@ -1670,6 +1693,26 @@ impl Pet {
                 ev = self.tick_timer(w);
             }
             State::PlayBall => ev = self.update_play(w),
+            State::Ride => {
+                let parent = self
+                    .parent
+                    .and_then(|id| w.pets.iter().find(|p| p.id == id))
+                    .copied();
+                match parent {
+                    Some(p) if p.driving => {
+                        let (bw, bh) = self.box_px();
+                        self.dir = p.dir;
+                        self.x = p.cx - bw / 2.0 - p.dir as f32 * 5.0 * self.scale as f32;
+                        self.y = p.feet - bh;
+                    }
+                    _ => {
+                        // Xe dừng: nhảy xuống.
+                        self.support = Support::Floor;
+                        self.jump();
+                        self.spawn_heart();
+                    }
+                }
+            }
             State::Snowman => {
                 self.timer -= 1;
                 if self.phase == 0 {
@@ -1757,6 +1800,16 @@ impl Pet {
             self.spawn(PKind::Sweat, sx, sy, 0.4 * sf, -0.8 * sf, 40);
         }
         if let Some(pid) = self.parent {
+            let parent_driving = w.pets.iter().any(|p| p.id == pid && p.driving);
+            if parent_driving && matches!(self.state, Idle | Walk | Sweep | Follow) {
+                self.state = Ride;
+                self.target = Some(pid);
+                self.spawn_heart();
+                if self.rand(0, 2) == 0 {
+                    self.chat_now(&["Chở con với!", "Đi chơi với bố mẹ!", "Yeah, đi xe!"]);
+                }
+                return;
+            }
             if matches!(self.state, Idle | Walk | Sweep) {
                 if let Some(p) = w.pets.iter().find(|p| p.id == pid) {
                     if p.grounded && (p.cx - self.cx()).abs() > 110.0 * sf {
@@ -1806,7 +1859,7 @@ impl Pet {
 
     /// Hạt mưa / bông tuyết rơi quanh con vật.
     fn weather_particles(&mut self) {
-        if !self.visible {
+        if !self.visible || self.state == State::Ride {
             return;
         }
         let sf = self.sf();
@@ -2223,6 +2276,7 @@ impl Pet {
                 self.phase = 1;
                 self.snowman = 3;
             }
+            State::Drive => self.passenger = if phase > 0 { Some(3) } else { None },
             State::Eat => {
                 self.timer = 140;
                 self.eating = if phase > 0 {
@@ -2487,13 +2541,18 @@ impl Pet {
             }
             State::Drive => {
                 side_body(&mut cv, flip, !blink);
+                cap.0 = false; // có mui, không đội mũ ngủ
                 car(
                     &mut cv,
                     flip,
                     tick / 3,
                     CAR_COLORS[self.car_color % CAR_COLORS.len()],
+                    self.passenger,
                 );
                 cap.1 = flip;
+            }
+            State::Ride => {
+                cap.0 = false; // xe của bố/mẹ đã vẽ con ở ghế sau
             }
             State::PlayBall => {
                 side(&mut cv, ((tick / 3) % 4) as usize, flip, !blink);
@@ -2529,7 +2588,7 @@ impl Pet {
             use State::*;
             let hat_ok = !matches!(
                 self.state,
-                Parachute | Beach | Notice | Sign | Climb | Ceiling | Hide
+                Parachute | Beach | Notice | Sign | Climb | Ceiling | Hide | Drive | Ride
             );
             if self.weather == Weather::Snow && hat_ok {
                 beanie(&mut cv, cap.1, cap.2);
@@ -2539,7 +2598,7 @@ impl Pet {
             if self.weather == Weather::Rain {
                 if !matches!(
                     self.state,
-                    Climb | Ceiling | Rocket | Hide | Beach | Parachute
+                    Climb | Ceiling | Rocket | Hide | Beach | Parachute | Ride
                 ) {
                     rain_cloud(&mut cv, tick);
                 }
@@ -2554,7 +2613,6 @@ impl Pet {
                         | Wave
                         | Sweep
                         | Fish
-                        | Drive
                         | PlayBall
                         | Sleep
                         | Dizzy

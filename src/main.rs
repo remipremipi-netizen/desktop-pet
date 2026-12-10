@@ -1389,6 +1389,7 @@ unsafe fn snapshot(path: &str) {
         (State::Notice, 4, false, false),
         (State::Notice, 5, false, false),
         n(State::Drive),
+        (State::Drive, 1, false, false),
         n(State::PlayBall),
         n(State::Snowman),
         (State::Eat, 1, false, false),

@@ -234,6 +234,18 @@ impl<'a> Canvas<'a> {
         self.buf[i] = (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
     }
 
+    /// Ô thân (c, r) màu đục `color` với độ mờ `a`, trộn lên nền (có lật/xoay như `bcell`).
+    pub fn bcell_a(&mut self, c: i32, r: i32, color: u32, a: f32, flip: bool) {
+        let (x, y) = self.map(c, r, flip);
+        let pc = with_alpha(color, a);
+        let s = self.s;
+        for dy in 0..s {
+            for dx in 0..s {
+                self.blend(x + dx, y + dy, pc);
+            }
+        }
+    }
+
     /// Ô tuyệt đối trong lưới, màu đục `c` với độ mờ `a`.
     pub fn cell_a(&mut self, gx: i32, gy: i32, c: u32, a: f32) {
         if a <= 0.0 {
@@ -931,38 +943,71 @@ pub fn notice_scene(cv: &mut Canvas, icon: &[&str; 5], tick: u64, blink: bool) {
 
 // ---------- Ô tô ----------
 
-/// Ô tô mui trần (nhìn nghiêng, quay sang phải), toạ độ theo ô thân: cột -4..17, hàng 3..9.
-/// C = thân xe, D = viền tối, g = kính chắn gió, Y = đèn, K = lốp, h = mâm.
-const CAR: [&str; 7] = [
-    "....................gg..",
-    "...................ggg..",
-    "..CCCCCCCCCCCCCCCCCCCCC.",
-    ".CCCCCCCCCCCCCCCCCCCCCCY",
-    ".CDDDDCCCCCCCCCCDDDDCCCC",
-    "..KKKK..........KKKK....",
-    "..KKKK..........KKKK....",
+/// Ô tô con có mui (nhìn nghiêng, quay sang phải). Ô thứ i của mỗi hàng nằm ở cột thân i - 9,
+/// hàng đầu là hàng thân -2. C = thân xe, D = viền tối, g = kính (mờ, nhìn thấy người ngồi trong),
+/// Y = đèn pha, L = đèn hậu, K = lốp.
+const CAR: [&str; 12] = [
+    "......CCCCCCCCCCCCCCCC......",
+    ".....CgggggCgggggggggggC....",
+    "....CggggggCggggggggggggC...",
+    "...CgggggggCgggggggggggggC..",
+    "..CggggggggCggggggggggggggC.",
+    "..CggggggggCgggggggggggggggC",
+    "CCCCCCCCCCCCCCCCCCCCCCCCCCCY",
+    "LCCCCCCCCCCCCCDCCCCCCCCCCCCC",
+    "CCDDDDDDCCCCCCCCCCCDDDDDDDCC",
+    "CDDDDDDDDCCCCCCCCCDDDDDDDDDC",
+    "..KKKKK............KKKKK....",
+    "..KKKKK............KKKKK....",
 ];
 
-/// Vẽ ô tô quanh thân (vẽ SAU thân để che nửa dưới). `spin` = khung quay bánh.
-pub fn car(cv: &mut Canvas, flip: bool, spin: u64, color: u32) {
+/// Đầu con nhỏ ngồi ghế sau (O = màu thân, K = mắt), cột thân -5..-1, hàng 0..3.
+const PASSENGER: [&str; 4] = [".OOO.", "OOOOO", "OOOKO", "OOOOO"];
+
+/// Vẽ ô tô quanh thân (vẽ SAU thân để kính phủ lên người lái). `spin` = khung quay bánh.
+/// `passenger` = màu (chỉ số COLORS) của con nhỏ ngồi ghế sau, nếu có.
+pub fn car(cv: &mut Canvas, flip: bool, spin: u64, color: u32, passenger: Option<usize>) {
+    // Con nhỏ ghế sau: vẽ trước để kính phủ lên giống người lái.
+    if let Some(pc) = passenger {
+        let (_, body, _) = COLORS[pc % COLORS.len()];
+        for (r, row) in PASSENGER.iter().enumerate() {
+            for (c, ch) in row.bytes().enumerate() {
+                let col = match ch {
+                    b'O' => body,
+                    b'K' => EYE,
+                    _ => continue,
+                };
+                cv.bcell(c as i32 - 6, r as i32 + 1, col, flip);
+            }
+        }
+    }
     let dark = darken(darken(color));
     for (r, row) in CAR.iter().enumerate() {
         for (c, ch) in row.bytes().enumerate() {
+            let (gc, gr) = (c as i32 - 9, r as i32 - 2);
             let col = match ch {
                 b'C' => color,
                 b'D' => dark,
-                b'g' => GLASS,
                 b'Y' => YELLOW,
+                b'L' => RED,
                 b'K' => EYE,
+                b'g' => {
+                    // Kính trong mờ: trộn lên những gì đã vẽ phía sau.
+                    cv.bcell_a(gc, gr, GLASS, 0.35, flip);
+                    continue;
+                }
                 _ => continue,
             };
-            cv.bcell(c as i32 - 4, r as i32 + 3, col, flip);
+            cv.bcell(gc, gr, col, flip);
         }
     }
+    // Vệt sáng trên kính.
+    cv.bcell_a(5, -1, WHITE, 0.6, flip);
+    cv.bcell_a(4, 0, WHITE, 0.6, flip);
     // Mâm bánh xe xoay: một chấm xám chạy vòng.
     let spots = [(0, 0), (1, 0), (1, 1), (0, 1)];
     let (dx, dy) = spots[(spin % 4) as usize];
-    for wheel in [-2, 10] {
+    for wheel in [-6, 11] {
         cv.bcell(wheel + dx, 8 + dy, GRAY, flip);
     }
 }
