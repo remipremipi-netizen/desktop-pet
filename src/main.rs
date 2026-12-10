@@ -40,6 +40,7 @@ const M_HIDE: i32 = 2;
 const M_STATS: i32 = 5;
 const M_AUTOSTART: i32 = 6;
 const M_RESET: i32 = 7;
+const M_HPBAR: i32 = 8;
 const M_QUIT: i32 = 9;
 const M_SIZE: i32 = 20;
 const SIZES: [(&str, f32); 4] = [("Rất nhỏ", 0.45), ("Nhỏ", 0.6), ("Vừa", 0.8), ("Lớn", 1.05)];
@@ -390,6 +391,10 @@ fn handle_cmd(cmd: i32, tray: HWND) {
                 }
             }
             M_AUTOSTART => sys::set_autostart(!sys::autostart_enabled()),
+            M_HPBAR => {
+                a.duel.show_hp = !a.duel.show_hp;
+                sys::set_setting("HpBar", a.duel.show_hp as u32);
+            }
             c if (M_SIZE..M_SIZE + SIZES.len() as i32).contains(&c) => {
                 a.size = (c - M_SIZE) as usize;
                 sys::set_setting("Size", a.size as u32);
@@ -414,7 +419,7 @@ fn handle_cmd(cmd: i32, tray: HWND) {
 }
 
 unsafe fn show_tray_menu(tray: HWND) {
-    let Some((hidden, paused, size)) = with_app(|a| (a.user_hidden, a.duel.paused, a.size)) else {
+    let Some((hidden, paused, size, bars)) = with_app(|a| (a.user_hidden, a.duel.paused, a.size, a.duel.show_hp)) else {
         return;
     };
     let mut m = MenuBuilder::new();
@@ -425,6 +430,7 @@ unsafe fn show_tray_menu(tray: HWND) {
     }
     m.submenu(sz, "Kích thước");
     m.item(M_HIDE, if hidden { "Hiện võ sĩ" } else { "Ẩn võ sĩ" }, true, false);
+    m.item(M_HPBAR, "Hiện thanh máu", true, bars);
     m.sep();
     m.item(M_STATS, "Thành tích...", true, false);
     m.item(M_RESET, "Xoá thành tích", true, false);
@@ -436,9 +442,9 @@ unsafe fn show_tray_menu(tray: HWND) {
 }
 
 unsafe fn show_fighter_menu(tray: HWND, i: usize) {
-    let Some((wins, paused)) = with_app(|a| {
+    let Some((wins, paused, bars)) = with_app(|a| {
         a.menu_target = Some(i);
-        (a.duel.f[i].wins, a.duel.paused)
+        (a.duel.f[i].wins, a.duel.paused, a.duel.show_hp)
     }) else {
         return;
     };
@@ -451,6 +457,7 @@ unsafe fn show_fighter_menu(tray: HWND, i: usize) {
     }
     m.submenu(sub, "Tung chiêu");
     m.item(M_FLIP, "Lộn nhào", true, false);
+    m.item(M_HPBAR, "Hiện thanh máu", true, bars);
     m.sep();
     m.item(M_PAUSE, if paused { "Tiếp tục đánh" } else { "Tạm dừng (cho nghỉ)" }, true, false);
     let cmd = m.show(tray);
@@ -651,6 +658,7 @@ fn main() {
         let (w, h, hu) = (app.duel.w, app.duel.h, app.duel.hu);
         app.duel = Duel::new(w, h, hu, seed);
         app.duel.paused = sys::get_setting("Paused", 0) != 0;
+        app.duel.show_hp = sys::get_setting("HpBar", 0) != 0;
         for i in 0..2 {
             app.duel.f[i].wins = sys::get_setting(&format!("W{}", i), 0);
         }

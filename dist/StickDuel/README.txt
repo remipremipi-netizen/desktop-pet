@@ -1,4 +1,4 @@
-STICK DUEL v2.7 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.8 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -6,10 +6,13 @@ Không cần quyền admin. Có 2 cách dùng:
 2. Cài đặt: bấm đúp install.cmd (gỡ: uninstall.cmd).
 
 Hai võ sĩ nét mực đứng trên taskbar và TỰ ĐỘNG đánh nhau liên tục:
-- Hỏa Phong (khăn đỏ) và Lam Vũ (khăn xanh). Không hiện thanh máu nhưng máu rất trâu:
+- Hỏa Phong (khăn đỏ) và Lam Vũ (khăn xanh). Máu rất trâu:
   mỗi hiệp kéo dài khoảng 1-2 phút. Máu thấp thì võ sĩ thở dốc, gù lưng.
 - Đòn nhanh: đấm, đá, đá vòng, đá chẻ, quét chân, gối, phi cước, hất tung,
   vệt chém, chớp đỏ khi trúng đòn, bụi khói, lộn người tiếp đất, đỡ đòn.
+- Thanh máu: mặc định ẩn; bật/tắt bằng "Hiện thanh máu" trong menu khay hệ thống
+  hoặc chuột phải vào võ sĩ. Thanh màu khăn là máu (vệt trắng = máu vừa mất),
+  thanh vàng mảnh bên dưới là nội lực.
 - Không hiện chữ trên màn hình. Bị hạ: người thắng ăn mừng, vài giây sau đánh hiệp mới.
 
 Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng được):
@@ -41,6 +44,16 @@ Trí tuệ (MỚI):
 - Chọn chiêu theo tình huống: đối thủ có khiên thì vòng ra sau / tóm / đánh từ trên xuống,
   đang thủ phản kích thì lùi chờ, bị hạ thì tranh thủ cường hoá, máu thấp thì lùi hồi khí.
 - Hất tung đối thủ rồi bay theo đá tiếp; không lặp mãi một chiêu.
+
+Chiêu thức & combo (v2.8):
+- Sát thương từng chiêu được đo bằng mô phỏng và chỉnh lại để chiêu nào cũng đáng dùng;
+  chiêu thức giờ gây khoảng một nửa tổng sát thương (trước chỉ ~1/4).
+- Hồi nội lực nhanh hơn, tung chiêu thường hơn, ưu tiên chiêu lớn khi đầy khí, đổi chiêu đa dạng.
+- Nối combo: đánh trúng xong nắm tay rực sáng rồi nối chiêu hợp thế - hất lên trời thì
+  rồng lửa/sét trời, đóng băng hay trói xích thì rút đao/thiên thạch, ngã thì giáng đòn từ trên,
+  đánh văng xa thì bắn tia/chưởng theo.
+- Hoạt ảnh: nét vẽ dày rõ hơn, bóng đổ dưới chân, vòng sáng báo hiệu khi tụ chiêu,
+  toàn thân rực sáng khi trúng đòn nặng.
 
 Cân bằng (v2.7):
 - Hai phong cách thắng xấp xỉ 50/50; đa số hiệp kết thúc sát nút.

@@ -142,6 +142,15 @@ impl Canvas {
         });
     }
 
+    /// Elip mềm viền (bóng đổ dưới chân).
+    pub fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Rgb, a: f32) {
+        let (rx, ry) = (rx.max(0.5), ry.max(0.5));
+        self.fill(cx - rx, cy - ry, cx + rx, cy + ry, c, a, false, |px, py| {
+            let d = (((px - cx) / rx).powi(2) + ((py - cy) / ry).powi(2)).sqrt();
+            ((1.0 - d) * 2.0).clamp(0.0, 1.0)
+        });
+    }
+
     pub fn glow_disc(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
         self.fill(cx - r, cy - r, cx + r, cy + r, c, a, true, |px, py| {
             let d = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() / r;
