@@ -2204,13 +2204,15 @@ impl Pet {
             State::Box => {
                 // Ló đầu (phase 0), thụt xuống chỉ thấy tai (1), ló mắt nhìn (2).
                 let dy = match self.phase {
-                    1 => 5,
-                    2 => 3,
-                    _ => 2,
+                    1 => 8,
+                    2 => 5,
+                    _ => 4,
                 };
                 cv.oy += dy * s;
+                cv.clip_y = (BODY_Y + BODY_H) * s;
                 front(&mut cv, &LEGS_A, false, open(look), Mouth::None);
                 cv.oy -= dy * s;
+                cv.clip_y = self.h;
                 cardboard_box(&mut cv);
                 cap = (self.night && self.phase != 1, false, dy);
             }
@@ -2378,11 +2380,13 @@ impl Pet {
 
         // Bong bóng chat nằm trên mọi thứ đang vẽ trên đầu (biển, dù, ô...).
         let rows_above = match self.state {
-            State::Sign | State::Notice => 13,
+            State::Sign | State::Notice => 16,
             State::Parachute => 17,
             _ if self.weather == Weather::Rain => 16,
             State::Climb | State::Ceiling => 1,
-            _ => 4,
+            State::Walk | State::Chase | State::Flee | State::Follow | State::Stalk => 3,
+            State::Sleep | State::Box => 1,
+            _ => 7,
         };
         let (cx, top) = (self.cx() as i32, self.y as i32 - rows_above * s);
         let (mon, visible) = (self.monitor, self.visible);
