@@ -218,53 +218,13 @@ impl Canvas {
         });
     }
 
-    /// Phủ màu cả vùng (nền kết giới).
-    pub fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgb, a: f32) {
-        self.fill(x0, y0, x1, y1, c, a, false, |px, py| {
-            if px >= x0 && px <= x1 && py >= y0 && py <= y1 {
-                1.0
-            } else {
-                0.0
-            }
-        });
-    }
-
-    /// Đường gấp khúc (tia sét).
+    /// Đường gấp khúc phát sáng (tia sét).
     pub fn polyline(&mut self, pts: &[(f32, f32)], r: f32, core: Rgb, glow: Rgb, a: f32) {
         for w in pts.windows(2) {
             self.glow_line(w[0].0, w[0].1, w[1].0, w[1].1, r * 4.0, glow, 0.5 * a);
         }
         for w in pts.windows(2) {
             self.line(w[0].0, w[0].1, w[1].0, w[1].1, r, core, a);
-        }
-    }
-
-    /// Chữ pixel 3x5 phóng to `s` lần, có viền tối cho dễ đọc trên mọi nền.
-    pub fn text(&mut self, x: f32, y: f32, s: f32, txt: &str, c: Rgb, a: f32) {
-        let t = ascii(txt);
-        for pass in 0..2 {
-            let mut cx = x;
-            for chr in t.chars() {
-                if chr == ' ' {
-                    cx += 3.0 * s;
-                    continue;
-                }
-                let g = glyph(chr);
-                for (r, bits) in g.iter().enumerate() {
-                    for k in 0..3 {
-                        if bits & (4 >> k) != 0 {
-                            let px = cx + k as f32 * s;
-                            let py = y + r as f32 * s;
-                            if pass == 0 {
-                                self.rect(px - s * 0.6, py - s * 0.6, px + s * 1.6, py + s * 1.6, 0x101018, 0.85 * a);
-                            } else {
-                                self.rect(px, py, px + s, py + s, c, a);
-                            }
-                        }
-                    }
-                }
-                cx += 4.0 * s;
-            }
         }
     }
 
@@ -286,77 +246,4 @@ impl Canvas {
             }
         }
     }
-}
-
-pub fn text_width(txt: &str, s: f32) -> f32 {
-    ascii(txt).chars().map(|c| if c == ' ' { 3.0 } else { 4.0 }).sum::<f32>() * s - s
-}
-
-/// Chữ 3x5.
-pub fn glyph(ch: char) -> [u8; 5] {
-    match ch.to_ascii_uppercase() {
-        '0' => [7, 5, 5, 5, 7],
-        '1' => [2, 6, 2, 2, 7],
-        '2' => [7, 1, 7, 4, 7],
-        '3' => [7, 1, 7, 1, 7],
-        '4' => [5, 5, 7, 1, 1],
-        '5' => [7, 4, 7, 1, 7],
-        '6' => [7, 4, 7, 5, 7],
-        '7' => [7, 1, 2, 2, 2],
-        '8' => [7, 5, 7, 5, 7],
-        '9' => [7, 5, 7, 1, 7],
-        'A' => [2, 5, 7, 5, 5],
-        'B' => [6, 5, 6, 5, 6],
-        'C' => [3, 4, 4, 4, 3],
-        'D' => [6, 5, 5, 5, 6],
-        'E' => [7, 4, 6, 4, 7],
-        'F' => [7, 4, 6, 4, 4],
-        'G' => [3, 4, 5, 5, 3],
-        'H' => [5, 5, 7, 5, 5],
-        'I' => [7, 2, 2, 2, 7],
-        'J' => [1, 1, 1, 5, 2],
-        'K' => [5, 5, 6, 5, 5],
-        'L' => [4, 4, 4, 4, 7],
-        'M' => [5, 7, 7, 5, 5],
-        'N' => [6, 5, 5, 5, 5],
-        'O' => [2, 5, 5, 5, 2],
-        'P' => [6, 5, 6, 4, 4],
-        'Q' => [2, 5, 5, 6, 3],
-        'R' => [6, 5, 6, 5, 5],
-        'S' => [3, 4, 2, 1, 6],
-        'T' => [7, 2, 2, 2, 2],
-        'U' => [5, 5, 5, 5, 7],
-        'V' => [5, 5, 5, 5, 2],
-        'W' => [5, 5, 7, 7, 5],
-        'X' => [5, 5, 2, 5, 5],
-        'Y' => [5, 5, 2, 2, 2],
-        'Z' => [7, 1, 2, 4, 7],
-        '!' => [2, 2, 2, 0, 2],
-        '%' => [5, 1, 2, 4, 5],
-        '-' => [0, 0, 7, 0, 0],
-        '+' => [0, 2, 7, 2, 0],
-        ':' => [0, 2, 0, 2, 0],
-        '.' => [0, 0, 0, 0, 2],
-        _ => [0, 0, 0, 0, 0],
-    }
-}
-
-/// Bỏ dấu tiếng Việt để in bằng phông pixel.
-pub fn ascii(s: &str) -> String {
-    const MAP: &str = "àáạảãâầấậẩẫăằắặẳẵ:a èéẹẻẽêềếệểễ:e ìíịỉĩ:i òóọỏõôồốộổỗơờớợởỡ:o ùúụủũưừứựửữ:u ỳýỵỷỹ:y đ:d ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴ:A ÈÉẸẺẼÊỀẾỆỂỄ:E ÌÍỊỈĨ:I ÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠ:O ÙÚỤỦŨƯỪỨỰỬỮ:U ỲÝỴỶỸ:Y Đ:D";
-    s.chars()
-        .map(|c| {
-            if c.is_ascii() {
-                return c;
-            }
-            for grp in MAP.split(' ') {
-                if let Some((chars, base)) = grp.split_once(':') {
-                    if chars.contains(c) {
-                        return base.chars().next().unwrap_or(c);
-                    }
-                }
-            }
-            c
-        })
-        .collect()
 }

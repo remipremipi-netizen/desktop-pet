@@ -37,7 +37,6 @@ const WM_ADD: u32 = WM_APP + 2;
 // Menu khay
 const M_PAUSE: i32 = 1;
 const M_HIDE: i32 = 2;
-const M_NAMES: i32 = 3;
 const M_STATS: i32 = 5;
 const M_AUTOSTART: i32 = 6;
 const M_RESET: i32 = 7;
@@ -316,10 +315,6 @@ fn handle_cmd(cmd: i32, tray: HWND) {
                 a.user_hidden = !a.user_hidden;
                 unsafe { a.apply_visibility() };
             }
-            M_NAMES => {
-                a.duel.names = !a.duel.names;
-                sys::set_setting("Names", a.duel.names as u32);
-            }
             M_RESET => {
                 for i in 0..2 {
                     a.duel.f[i].wins = 0;
@@ -351,7 +346,7 @@ fn handle_cmd(cmd: i32, tray: HWND) {
 }
 
 unsafe fn show_tray_menu(tray: HWND) {
-    let Some((hidden, names, paused, size)) = with_app(|a| (a.user_hidden, a.duel.names, a.duel.paused, a.size)) else {
+    let Some((hidden, paused, size)) = with_app(|a| (a.user_hidden, a.duel.paused, a.size)) else {
         return;
     };
     let mut m = MenuBuilder::new();
@@ -361,7 +356,6 @@ unsafe fn show_tray_menu(tray: HWND) {
         sz.item(M_SIZE + i as i32, name, true, size == i);
     }
     m.submenu(sz, "Kích thước");
-    m.item(M_NAMES, "Hiện tên khi rê chuột", true, names);
     m.item(M_HIDE, if hidden { "Hiện võ sĩ" } else { "Ẩn võ sĩ" }, true, false);
     m.sep();
     m.item(M_STATS, "Thành tích...", true, false);
@@ -586,7 +580,6 @@ fn main() {
         // Bắt đầu ở giữa màn hình.
         let (w, h, hu) = (app.duel.w, app.duel.h, app.duel.hu);
         app.duel = Duel::new(w, h, hu, seed);
-        app.duel.names = sys::get_setting("Names", 1) != 0;
         app.duel.paused = sys::get_setting("Paused", 0) != 0;
         for i in 0..2 {
             app.duel.f[i].wins = sys::get_setting(&format!("W{}", i), 0);

@@ -22,22 +22,20 @@ pub const WPN: usize = 11;
 pub type Pose = [f32; 12];
 
 // Độ dài (theo chiều cao H).
-const L_TORSO: f32 = 0.30;
-const L_NECK: f32 = 0.05;
-pub const HEAD_R: f32 = 0.095;
-const L_UA: f32 = 0.17;
-const L_FA: f32 = 0.16;
-const L_TH: f32 = 0.22;
-const L_SH: f32 = 0.23;
+// Tỉ lệ kiểu hoạt hình người que: đầu to, thân ngắn, chân dài.
+const L_TORSO: f32 = 0.27;
+const L_NECK: f32 = 0.025;
+pub const HEAD_R: f32 = 0.11;
+/// Vai nằm dưới cổ một chút.
+const L_SHOULDER: f32 = 0.035;
+const L_UA: f32 = 0.15;
+const L_FA: f32 = 0.15;
+const L_TH: f32 = 0.24;
+const L_SH: f32 = 0.25;
 
-pub const IDLE: Pose = [-78.0, 0.0, 70.0, -60.0, 35.0, -35.0, 118.0, 95.0, 65.0, 100.0, 0.0, -50.0];
-pub const IDLE2: Pose = [-80.0, 2.0, 75.0, -55.0, 40.0, -30.0, 116.0, 96.0, 67.0, 101.0, 0.0, -45.0];
+pub const IDLE: Pose = [-80.0, 3.0, 65.0, -75.0, 25.0, -55.0, 128.0, 98.0, 52.0, 96.0, 0.0, -50.0];
 pub const STAND: Pose = [-90.0, 0.0, 95.0, 92.0, 85.0, 88.0, 95.0, 90.0, 85.0, 90.0, 0.0, 70.0];
-pub const RUN1: Pose = [-62.0, 5.0, 40.0, -30.0, 140.0, 70.0, 145.0, 175.0, 25.0, 95.0, 0.0, 150.0];
-pub const RUN2: Pose = [-64.0, 5.0, 95.0, 40.0, 95.0, 35.0, 95.0, 150.0, 80.0, 115.0, 0.0, 120.0];
-pub const RUN3: Pose = [-62.0, 5.0, 140.0, 70.0, 40.0, -30.0, 25.0, 95.0, 145.0, 175.0, 0.0, -30.0];
-pub const RUN4: Pose = [-64.0, 5.0, 95.0, 35.0, 95.0, 40.0, 80.0, 115.0, 95.0, 150.0, 0.0, 120.0];
-pub const JUMP: Pose = [-80.0, -5.0, 200.0, 150.0, -40.0, -80.0, 70.0, 150.0, 20.0, 110.0, 0.0, -60.0];
+pub const JUMP: Pose = [-82.0, -5.0, 150.0, 120.0, -30.0, -60.0, 80.0, 150.0, 20.0, 100.0, 0.0, -60.0];
 pub const FALL: Pose = [-85.0, 0.0, 190.0, 160.0, -10.0, 20.0, 110.0, 120.0, 70.0, 100.0, 0.0, 10.0];
 pub const JAB: Pose = [-70.0, 0.0, 100.0, -80.0, 2.0, 0.0, 130.0, 100.0, 50.0, 95.0, 0.0, 0.0];
 pub const CROSS: Pose = [-58.0, 5.0, 0.0, 0.0, 100.0, -60.0, 135.0, 105.0, 45.0, 95.0, 0.0, -60.0];
@@ -50,11 +48,11 @@ pub const SLASH: Pose = [-55.0, 5.0, 150.0, 120.0, 30.0, 40.0, 135.0, 100.0, 45.
 pub const RISE_WIND: Pose = [-60.0, 5.0, 120.0, 80.0, 100.0, 120.0, 125.0, 100.0, 50.0, 110.0, 0.0, 150.0];
 pub const RISE: Pose = [-100.0, -8.0, 140.0, 160.0, -50.0, -70.0, 110.0, 105.0, 75.0, 90.0, 0.0, -75.0];
 pub const THRUST: Pose = [-60.0, 0.0, 150.0, 160.0, 0.0, 0.0, 140.0, 105.0, 40.0, 90.0, 0.0, 0.0];
-pub const HURT: Pose = [-112.0, -20.0, 160.0, 210.0, 200.0, 230.0, 80.0, 85.0, 100.0, 105.0, 0.0, -120.0];
+pub const HURT: Pose = [-118.0, -18.0, 40.0, 70.0, 15.0, 45.0, 105.0, 92.0, 72.0, 100.0, 0.0, 60.0];
 pub const LYING: Pose = [-90.0, 0.0, 70.0, 100.0, 110.0, 80.0, 92.0, 88.0, 85.0, 95.0, -90.0, 90.0];
-pub const KNEEL: Pose = [-70.0, 10.0, 100.0, 90.0, 70.0, 95.0, 160.0, 90.0, 10.0, 95.0, 0.0, 90.0];
-pub const GUARD: Pose = [-85.0, 5.0, 40.0, -80.0, 30.0, -70.0, 120.0, 100.0, 60.0, 105.0, 0.0, -80.0];
-pub const SIGN: Pose = [-90.0, 5.0, 70.0, -80.0, 60.0, -100.0, 98.0, 92.0, 82.0, 90.0, 0.0, -90.0];
+pub const KNEEL: Pose = [-82.0, 5.0, 95.0, 70.0, 60.0, 15.0, 100.0, 175.0, 20.0, 92.0, 0.0, 90.0];
+pub const GUARD: Pose = [-84.0, 8.0, 35.0, -95.0, 15.0, -85.0, 125.0, 98.0, 55.0, 98.0, 0.0, -80.0];
+pub const SIGN: Pose = [-88.0, 5.0, 50.0, -125.0, 45.0, -120.0, 112.0, 95.0, 68.0, 88.0, 0.0, 90.0];
 pub const VICTORY: Pose = [-90.0, -10.0, 110.0, 70.0, -75.0, -92.0, 100.0, 92.0, 80.0, 90.0, 0.0, -80.0];
 pub const DASH: Pose = [-28.0, 10.0, 165.0, 175.0, 155.0, 170.0, 160.0, 180.0, 25.0, 70.0, 0.0, 170.0];
 pub const HELD: Pose = [-90.0, 15.0, -100.0, -95.0, -80.0, -85.0, 100.0, 110.0, 80.0, 70.0, 0.0, 90.0];
@@ -63,6 +61,7 @@ pub const HELD: Pose = [-90.0, 15.0, -100.0, -95.0, -80.0, -85.0, 100.0, 110.0, 
 pub struct Joints {
     pub hip: (f32, f32),
     pub neck: (f32, f32),
+    pub shoulder: (f32, f32),
     pub head: (f32, f32),
     pub elbow_b: (f32, f32),
     pub hand_b: (f32, f32),
@@ -87,15 +86,16 @@ pub fn joints(p: &Pose) -> Joints {
     let hip = (0.0, 0.0);
     let neck = add(hip, dir(p[TORSO]), L_TORSO);
     let head = add(neck, dir(p[TORSO] + p[TILT]), L_NECK + HEAD_R);
-    let elbow_b = add(neck, dir(p[UA_B]), L_UA);
+    let shoulder = add(hip, dir(p[TORSO]), L_TORSO - L_SHOULDER);
+    let elbow_b = add(shoulder, dir(p[UA_B]), L_UA);
     let hand_b = add(elbow_b, dir(p[FA_B]), L_FA);
-    let elbow_f = add(neck, dir(p[UA_F]), L_UA);
+    let elbow_f = add(shoulder, dir(p[UA_F]), L_UA);
     let hand_f = add(elbow_f, dir(p[FA_F]), L_FA);
     let knee_b = add(hip, dir(p[TH_B]), L_TH);
     let foot_b = add(knee_b, dir(p[SH_B]), L_SH);
     let knee_f = add(hip, dir(p[TH_F]), L_TH);
     let foot_f = add(knee_f, dir(p[SH_F]), L_SH);
-    let mut j = Joints { hip, neck, head, elbow_b, hand_b, elbow_f, hand_f, knee_b, foot_b, knee_f, foot_f };
+    let mut j = Joints { hip, neck, shoulder, head, elbow_b, hand_b, elbow_f, hand_f, knee_b, foot_b, knee_f, foot_f };
     if p[SPIN].abs() > 0.01 {
         let (c, s) = (p[SPIN].to_radians().cos(), p[SPIN].to_radians().sin());
         let rot = |q: &mut (f32, f32)| {
@@ -103,7 +103,7 @@ pub fn joints(p: &Pose) -> Joints {
             *q = (x * c - y * s, x * s + y * c);
         };
         for q in [
-            &mut j.neck, &mut j.head, &mut j.elbow_b, &mut j.hand_b, &mut j.elbow_f, &mut j.hand_f, &mut j.knee_b,
+            &mut j.neck, &mut j.shoulder, &mut j.head, &mut j.elbow_b, &mut j.hand_b, &mut j.elbow_f, &mut j.hand_f, &mut j.knee_b,
             &mut j.foot_b, &mut j.knee_f, &mut j.foot_f,
         ] {
             rot(q);

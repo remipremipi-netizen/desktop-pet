@@ -2,7 +2,7 @@
 // bụi khói; mỗi lần tung chiêu chọn ngẫu nhiên một kỹ năng trong kho chung.
 // Không phụ thuộc Windows để có thể chạy thử / xuất video trên máy khác.
 
-use crate::gfx::{mix, text_width, Canvas, Rgb};
+use crate::gfx::{mix, Canvas, Rgb};
 use crate::skel::{self as sk, joints, weapon_tip, Pose, Weapon, FA_F, HEAD_R, SPIN, TORSO, UA_F};
 use crate::skel::Place;
 
@@ -14,27 +14,27 @@ const GRAV: f32 = 0.0105;
 pub const HP: f32 = 100.0;
 
 // ---- Tư thế bổ sung (độ; 0 = phía trước, 90 = xuống, -90 = lên) ----
-const ROUND_WIND: Pose = [-100.0, 0.0, 160.0, 120.0, 80.0, 40.0, 95.0, 90.0, -30.0, 100.0, 0.0, 0.0];
-const ROUND: Pose = [-135.0, -5.0, 170.0, 150.0, 60.0, 30.0, 100.0, 92.0, -25.0, -20.0, 0.0, 0.0];
-const SWEEP_WIND: Pose = [-60.0, 10.0, 120.0, 60.0, 60.0, 90.0, 150.0, 70.0, 60.0, 130.0, 0.0, 30.0];
-const SWEEP: Pose = [-40.0, 10.0, 150.0, 100.0, 40.0, 80.0, 170.0, 100.0, 40.0, 20.0, 0.0, 20.0];
-const KNEE_WIND: Pose = [-85.0, 0.0, -60.0, -100.0, -40.0, -100.0, 110.0, 95.0, 80.0, 100.0, 0.0, 0.0];
-const KNEE: Pose = [-75.0, 5.0, 30.0, 80.0, 20.0, 70.0, 100.0, 92.0, -40.0, 95.0, 0.0, 0.0];
-const AXE_UP: Pose = [-105.0, 0.0, 150.0, 130.0, 50.0, 20.0, 95.0, 90.0, -95.0, -95.0, 0.0, 0.0];
-const AXE: Pose = [-60.0, 10.0, 150.0, 120.0, 40.0, 60.0, 105.0, 92.0, 50.0, 55.0, 0.0, 0.0];
-const FLY_WIND: Pose = [-70.0, 10.0, 140.0, 100.0, 60.0, 0.0, 140.0, 60.0, 60.0, 120.0, 0.0, 0.0];
-const FLYKICK: Pose = [-120.0, 0.0, 200.0, 170.0, -30.0, -60.0, 60.0, 150.0, 5.0, 0.0, 0.0, 0.0];
-const TUCK: Pose = [-80.0, 0.0, 40.0, -40.0, 20.0, -40.0, 0.0, 120.0, -20.0, 110.0, 0.0, 0.0];
-const THROW_WIND: Pose = [-100.0, -5.0, 60.0, 0.0, -150.0, -110.0, 110.0, 92.0, 70.0, 95.0, 0.0, 0.0];
-const THROW: Pose = [-62.0, 5.0, 140.0, 120.0, 5.0, 10.0, 140.0, 100.0, 40.0, 95.0, 0.0, 0.0];
-const BREATH_WIND: Pose = [-105.0, -10.0, -40.0, -160.0, -30.0, -150.0, 105.0, 92.0, 75.0, 92.0, 0.0, 0.0];
-const BREATH: Pose = [-68.0, 15.0, 10.0, -130.0, 0.0, -140.0, 135.0, 100.0, 45.0, 95.0, 0.0, 0.0];
-const PALM: Pose = [-80.0, 5.0, 20.0, -10.0, 30.0, 0.0, 130.0, 100.0, 55.0, 100.0, 0.0, 0.0];
-const CLAW: Pose = [-60.0, 10.0, 60.0, -70.0, 150.0, 170.0, 140.0, 70.0, 55.0, 120.0, 0.0, 0.0];
-const PUNCH: Pose = [-55.0, 5.0, 100.0, -80.0, -5.0, -5.0, 140.0, 100.0, 40.0, 95.0, 0.0, 0.0];
-const SLAM: Pose = [-40.0, 20.0, 60.0, 80.0, 70.0, 90.0, 150.0, 70.0, 60.0, 120.0, 0.0, 0.0];
-const HURT2: Pose = [-40.0, 20.0, 120.0, 150.0, 110.0, 140.0, 100.0, 85.0, 80.0, 95.0, 0.0, 0.0];
-const THRUST_WIND: Pose = [-85.0, 0.0, 150.0, 160.0, 160.0, 180.0, 120.0, 95.0, 60.0, 100.0, 0.0, 180.0];
+pub const ROUND_WIND: Pose = [-100.0, 0.0, 160.0, 120.0, 80.0, 40.0, 95.0, 90.0, -30.0, 100.0, 0.0, 0.0];
+pub const ROUND: Pose = [-135.0, -5.0, 170.0, 150.0, 60.0, 30.0, 100.0, 92.0, -25.0, -20.0, 0.0, 0.0];
+pub const SWEEP_WIND: Pose = [-58.0, 10.0, 60.0, -40.0, 40.0, -60.0, 52.0, 140.0, 30.0, 125.0, 0.0, 30.0];
+pub const SWEEP: Pose = [-40.0, 10.0, 150.0, 100.0, 40.0, 80.0, 170.0, 100.0, 40.0, 20.0, 0.0, 20.0];
+pub const KNEE_WIND: Pose = [-85.0, 0.0, -60.0, -100.0, -40.0, -100.0, 110.0, 95.0, 80.0, 100.0, 0.0, 0.0];
+pub const KNEE: Pose = [-75.0, 5.0, 30.0, 80.0, 20.0, 70.0, 100.0, 92.0, -40.0, 95.0, 0.0, 0.0];
+pub const AXE_UP: Pose = [-112.0, -5.0, 150.0, 130.0, 60.0, 20.0, 98.0, 90.0, -72.0, -78.0, 0.0, 0.0];
+pub const AXE: Pose = [-60.0, 10.0, 150.0, 120.0, 40.0, 60.0, 105.0, 92.0, 50.0, 55.0, 0.0, 0.0];
+pub const FLY_WIND: Pose = [-58.0, 10.0, 160.0, 130.0, 150.0, 110.0, 62.0, 135.0, 35.0, 120.0, 0.0, 0.0];
+pub const FLYKICK: Pose = [-120.0, 0.0, 200.0, 170.0, -30.0, -60.0, 60.0, 150.0, 5.0, 0.0, 0.0, 0.0];
+pub const TUCK: Pose = [-80.0, 0.0, 40.0, -40.0, 20.0, -40.0, 0.0, 120.0, -20.0, 110.0, 0.0, 0.0];
+pub const THROW_WIND: Pose = [-100.0, -5.0, 60.0, 0.0, -150.0, -110.0, 110.0, 92.0, 70.0, 95.0, 0.0, 0.0];
+pub const THROW: Pose = [-62.0, 5.0, 140.0, 120.0, 5.0, 10.0, 140.0, 100.0, 40.0, 95.0, 0.0, 0.0];
+pub const BREATH_WIND: Pose = [-105.0, -10.0, -40.0, -160.0, -30.0, -150.0, 105.0, 92.0, 75.0, 92.0, 0.0, 0.0];
+pub const BREATH: Pose = [-68.0, 15.0, 10.0, -130.0, 0.0, -140.0, 135.0, 100.0, 45.0, 95.0, 0.0, 0.0];
+pub const PALM: Pose = [-80.0, 5.0, 20.0, -10.0, 30.0, 0.0, 130.0, 100.0, 55.0, 100.0, 0.0, 0.0];
+pub const CLAW: Pose = [-65.0, 10.0, 30.0, -40.0, 140.0, 160.0, 140.0, 100.0, 45.0, 105.0, 0.0, 0.0];
+pub const PUNCH: Pose = [-55.0, 5.0, 100.0, -80.0, -5.0, -5.0, 140.0, 100.0, 40.0, 95.0, 0.0, 0.0];
+pub const SLAM: Pose = [-40.0, 20.0, 60.0, 80.0, 70.0, 90.0, 150.0, 70.0, 60.0, 120.0, 0.0, 0.0];
+pub const HURT2: Pose = [-40.0, 20.0, 120.0, 150.0, 110.0, 140.0, 100.0, 85.0, 80.0, 95.0, 0.0, 0.0];
+pub const THRUST_WIND: Pose = [-85.0, 0.0, 150.0, 160.0, 160.0, 180.0, 120.0, 95.0, 60.0, 100.0, 0.0, 180.0];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Limb {
@@ -112,10 +112,6 @@ pub const SKILLS: [(Sk, &str, f32); 11] = [
 ];
 pub const SUBST_NAME: &str = "Thế Mộc Thuật";
 
-fn sk_name(s: Sk) -> &'static str {
-    SKILLS.iter().find(|x| x.0 == s).map(|x| x.1).unwrap_or("")
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum St {
     Idle,
@@ -163,8 +159,23 @@ fn sgn(v: f32) -> f32 {
     }
 }
 
+/// Dáng chạy sinh theo pha (mượt hơn khung khoá).
 fn run_pose(t: i32) -> Pose {
-    [sk::RUN1, sk::RUN2, sk::RUN3, sk::RUN4][((t / 4) % 4) as usize]
+    run_phase(t as f32 * 0.27)
+}
+
+fn run_phase(ph: f32) -> Pose {
+    let leg = |p: f32| {
+        let th = 90.0 - 52.0 * p.sin();
+        // Gập gối nhiều khi chân vung về trước.
+        let bend = 18.0 + 85.0 * p.cos().max(0.0);
+        (th, th + bend)
+    };
+    let (thf, shf) = leg(ph);
+    let (thb, shb) = leg(ph + std::f32::consts::PI);
+    let ua_f = 95.0 + 60.0 * ph.sin();
+    let ua_b = 95.0 - 60.0 * ph.sin();
+    [-70.0 + 3.0 * (ph * 2.0).sin(), 6.0, ua_b, ua_b - 95.0, ua_f, ua_f - 95.0, thb, shb, thf, shf, 0.0, 150.0]
 }
 
 /// Khung xương có lò xo (mềm, hơi vượt đích rồi về) + khăn bay.
@@ -209,7 +220,11 @@ impl Body {
 
     fn animate(&mut self, h: f32, k: f32, air: bool, tick: u64) {
         for i in 0..12 {
-            let d = self.target[i] - self.pose[i];
+            let mut d = self.target[i] - self.pose[i];
+            if i != SPIN {
+                // Xoay theo đường ngắn nhất, tránh tay chân lật vòng.
+                d = (d + 180.0).rem_euclid(360.0) - 180.0;
+            }
             self.vel[i] = self.vel[i] * 0.5 + d * k;
             self.pose[i] += self.vel[i];
         }
@@ -218,8 +233,8 @@ impl Body {
         self.base += (tb - self.base) * 0.35;
         // Khăn: verlet đơn giản.
         let (pl, j) = self.place(h);
-        let a = pl.pt((j.head.0 - HEAD_R * 0.75, j.head.1 - HEAD_R * 0.15));
-        let seg = h * 0.07;
+        let a = pl.pt((j.head.0 - HEAD_R * 0.85, j.head.1 - HEAD_R * 0.2));
+        let seg = h * 0.055;
         if dist2(self.scarf[0], a) > h * 2.0 {
             self.scarf = [a; 7];
             self.sprev = [a; 7];
@@ -402,7 +417,6 @@ enum FxK {
     Smoke { r: f32 },
     Ring { r: f32, col: Rgb },
     Log { vy: f32, rot: f32 },
-    Text { s: String, size: f32, col: Rgb },
     Bolt { len: f32, seed: u32 },
     Ember { vx: f32, vy: f32, col: Rgb },
     Rock { vx: f32, vy: f32 },
@@ -449,7 +463,6 @@ pub struct Duel {
     pub events: Vec<usize>,
     held: Option<usize>,
     pub cursor: P2,
-    pub names: bool,
 }
 
 impl Duel {
@@ -475,7 +488,6 @@ impl Duel {
             events: Vec::new(),
             held: None,
             cursor: (0.0, 0.0),
-            names: true,
         };
         d.f[1].think = 55;
         d
@@ -506,15 +518,6 @@ impl Duel {
     fn clamp_x(&self, x: f32) -> f32 {
         let lo = self.hu * 0.3;
         x.clamp(lo, (self.w - lo).max(lo))
-    }
-
-    fn text(&mut self, s: &str, x: f32, y: f32, size: f32, col: Rgb) {
-        // Tránh đè lên chữ vừa hiện.
-        let mut y = y;
-        while self.fx.iter().any(|e| matches!(e.k, FxK::Text { .. }) && e.t < 40 && (e.y - y).abs() < size * 6.5) {
-            y -= size * 7.0;
-        }
-        self.fx.push(fx(FxK::Text { s: s.to_string(), size, col }, x, y, 55));
     }
 
     fn smoke(&mut self, x: f32, y: f32) {
@@ -599,7 +602,7 @@ impl Duel {
             return;
         }
         let dx = b.b.x - a.b.x;
-        let min = hu * 0.32;
+        let min = hu * 0.48;
         if dx.abs() < min {
             let push = (min - dx.abs()) * 0.5 * sgn(dx);
             a.b.x -= push;
@@ -641,13 +644,16 @@ impl Duel {
             f.k = 0.24;
             match f.st {
                 St::Idle => {
-                    f.b.target = if self.paused || self.ko_t > 0 {
-                        sk::STAND
-                    } else if (f.t / 28) % 2 == 0 {
-                        sk::IDLE
-                    } else {
-                        sk::IDLE2
-                    };
+                    f.b.target = if self.paused || self.ko_t > 0 { sk::STAND } else { sk::IDLE };
+                    if !self.paused && self.ko_t == 0 {
+                        // Nhún nhẹ kiểu võ sĩ.
+                        let b = (f.t as f32 * 0.16).sin();
+                        f.b.target[sk::TH_F] -= 5.0 * b;
+                        f.b.target[sk::SH_F] += 9.0 * b;
+                        f.b.target[sk::TH_B] += 5.0 * b;
+                        f.b.target[sk::SH_B] -= 9.0 * b;
+                        f.b.target[TORSO] += 2.0 * b;
+                    }
                     if !f.ko {
                         f.b.face = toward;
                     }
@@ -668,9 +674,9 @@ impl Duel {
                     if f.t % 10 == 0 {
                         self.fx.push(fx(FxK::Dust { r: hu * 0.04, vx: -f.b.face * hu * 0.004 }, f.b.x - f.b.face * hu * 0.1, floor, 16));
                     }
-                    if dist < 0.75 || f.t > 100 || quiet || o_down {
+                    if dist < 0.85 || f.t > 100 || quiet || o_down {
                         f.set(St::Idle);
-                        f.think = if dist < 0.75 { 0 } else { 10 };
+                        f.think = if dist < 0.85 { 0 } else { 10 };
                     }
                 }
                 St::Hop | St::Jump => {
@@ -699,7 +705,7 @@ impl Duel {
                         f.k = 0.5;
                     } else if f.t <= w + a {
                         f.b.target = m.hit;
-                        f.k = 0.62;
+                        f.k = 0.9;
                         if f.t == w + 1 {
                             f.b.vx = f.b.face * m.lunge * hu;
                             if m.hop > 0.0 {
@@ -994,7 +1000,6 @@ impl Duel {
     }
 
     fn start_skill(&mut self, i: usize, s: Sk) {
-        let hu = self.hu;
         let cost = SKILLS.iter().find(|x| x.0 == s).map(|x| x.2).unwrap_or(0.0);
         let (x, y) = {
             let f = &mut self.f[i];
@@ -1006,10 +1011,7 @@ impl Duel {
             f.charge = 0.0;
             (f.b.x, f.b.y)
         };
-        let col = mix(SCARF[i], 0xFFFFFF, 0.45);
-        let name = sk_name(s);
-        let tw = text_width(name, (hu * 0.045).max(2.0));
-        self.text(name, x - tw / 2.0, y - hu * 1.55, (hu * 0.045).max(2.0), col);
+        let _ = (x, y);
     }
 
     fn end_skill(&mut self, i: usize) {
@@ -1329,8 +1331,6 @@ impl Duel {
                     self.shake = self.shake.max(hu * 0.12);
                     self.freeze = self.freeze.max(6);
                     self.f[i].charge = 0.0;
-                    let tw = text_width("KẾT GIỚI!", hu * 0.08);
-                    self.text("KẾT GIỚI!", cx - tw / 2.0, floor - hu * 2.2, hu * 0.08, 0xFFFFFF);
                 } else if t < 236 && self.dom.is_some() {
                     let k = (t - 56) % 18;
                     if k == 0 {
@@ -1450,8 +1450,6 @@ impl Duel {
                 f.set(St::Idle);
             }
             self.smoke(nx, floor - hu * 0.5);
-            let tw = text_width(SUBST_NAME, hu * 0.045);
-            self.text(SUBST_NAME, nx - tw / 2.0, floor - hu * 1.55, hu * 0.045, mix(SCARF[d], 0xFFFFFF, 0.45));
             {
                 let f = &mut self.f[a];
                 f.combo = f.combo_max;
@@ -1509,8 +1507,7 @@ impl Duel {
             f.spin_v = -dir * f.b.face * 11.0;
             self.freeze = self.freeze.max(16);
             self.shake = self.shake.max(hu * 0.14);
-            let tw = text_width("K.O.", hu * 0.12);
-            self.text("K.O.", at.0 - tw / 2.0, at.1 - hu * 1.0, hu * 0.12, 0xFF3B30);
+            self.fx.push(fx(FxK::Ring { r: hu * 1.2, col: 0xFF3B30 }, at.0, at.1, 20));
         } else if launch || air {
             f.set(St::Air);
             f.b.vx = dir * kb.0 * hu;
@@ -1532,8 +1529,7 @@ impl Duel {
         let big = if heavy { 0.34 } else { 0.22 };
         self.fx.push(fx(FxK::Spark { r: hu * big, col: 0xFF2A1A, ang: r2 * std::f32::consts::TAU }, at.0, at.1, if heavy { 12 } else { 8 }));
         if crit {
-            let tw = text_width("CHÍ MẠNG!", hu * 0.05);
-            self.text("CHÍ MẠNG!", at.0 - tw / 2.0, at.1 - hu * 0.6, hu * 0.05, 0xFFD23F);
+            self.fx.push(fx(FxK::Ring { r: hu * 0.6, col: 0xFFD23F }, at.0, at.1, 12));
         }
         if heavy && self.f[d].b.ground {
             let x = self.f[d].b.x;
@@ -1709,7 +1705,6 @@ impl Duel {
                         *vx *= 0.6;
                     }
                 }
-                FxK::Text { .. } => e.y -= hu * 0.006,
                 _ => {}
             }
         }
@@ -1810,17 +1805,6 @@ impl Duel {
                 draw_fx(cv, e, hu);
             }
         }
-        // Tên khi rê chuột.
-        if self.names {
-            if let Some(i) = self.fighter_at(self.cursor.0, self.cursor.1) {
-                let f = &self.f[i];
-                let s = (hu * 0.04).max(2.0);
-                let name = NAMES[i];
-                let tw = text_width(name, s);
-                let (_, y0, _, _) = f.b.bbox(hu);
-                cv.text(f.b.x - tw / 2.0, y0 - s * 8.0, s, name, mix(SCARF[i], 0xFFFFFF, 0.4), 1.0);
-            }
-        }
         cv.shake = (0.0, 0.0);
         for f in &self.f {
             let (x0, y0, x1, y1) = f.b.bbox(hu);
@@ -1911,6 +1895,16 @@ impl Duel {
     }
 }
 
+/// Vẽ một tư thế bất kỳ (chạy thử).
+#[allow(dead_code)]
+pub fn draw_pose(cv: &mut Canvas, p: &Pose, x: f32, y: f32, h: f32) {
+    let mut b = Body::new(x, y, 1.0);
+    b.pose = *p;
+    b.base = joints(p).lowest();
+    b.scarf = [(x, y - h); 7];
+    draw_body(cv, &b, h, SCARF[0], 0.0, 1.0, None, true, INK);
+}
+
 /// Icon: một võ sĩ đứng thủ thế.
 pub fn draw_icon(cv: &mut Canvas, x: f32, y: f32, h: f32) {
     let mut b = Body::new(x, y, 1.0);
@@ -1948,7 +1942,7 @@ fn decide(f: &mut Fighter, dist: f32, o_air: bool, o_down: bool, r: [f32; 4]) ->
             return Act::Skill(opts[(r[2] * opts.len() as f32) as usize % opts.len()]);
         }
     }
-    if dist > 0.95 {
+    if dist > 1.05 {
         if dist > 1.5 && dist < 2.8 && r[1] < 0.2 {
             return Act::Move(M_FLYKICK);
         }
@@ -2031,19 +2025,19 @@ fn draw_body(cv: &mut Canvas, b: &Body, h: f32, scarf: Rgb, flash: f32, alpha: f
     let (pl, j) = b.place(h);
     let r = (h * 0.036).max(2.0);
     let ow = (h * 0.013).max(1.1);
-    let ink = mix(ink, 0xE02020, (flash * 0.7).min(0.7));
+    let ink = mix(ink, 0xD01818, (flash * 0.45).min(0.45));
     let p = |q: P2| pl.pt(q);
     let hd = p(j.head);
-    let hr = HEAD_R * h * 1.08;
+    let hr = HEAD_R * h;
     // Khăn bay sau lưng.
-    let sw = (h * 0.03).max(1.6);
+    let sw = (h * 0.022).max(1.3);
     for pass in 0..2 {
         if pass == 0 && !rim {
             continue;
         }
         for k in 1..b.scarf.len() {
             let t = k as f32 / b.scarf.len() as f32;
-            let w = sw * (1.0 - t * 0.6);
+            let w = sw * (1.0 - t * 0.7);
             let (a, c) = (b.scarf[k - 1], b.scarf[k]);
             if pass == 0 {
                 cv.line(a.0, a.1, c.0, c.1, w + ow, RIM, alpha * 0.9);
@@ -2052,7 +2046,7 @@ fn draw_body(cv: &mut Canvas, b: &Body, h: f32, scarf: Rgb, flash: f32, alpha: f
             }
         }
     }
-    let back = [(j.neck, j.elbow_b, j.hand_b, 0.9), (j.hip, j.knee_b, j.foot_b, 1.0)];
+    let back = [(j.shoulder, j.elbow_b, j.hand_b, 0.9), (j.hip, j.knee_b, j.foot_b, 1.0)];
     for pass in 0..2 {
         if pass == 0 && !rim {
             continue;
@@ -2062,7 +2056,7 @@ fn draw_body(cv: &mut Canvas, b: &Body, h: f32, scarf: Rgb, flash: f32, alpha: f
             curve(cv, p(a), p(m), p(c), r * s * 1.05 + add, r * s * 0.85 + add, col, alpha);
         }
     }
-    let front = [(j.hip, j.knee_f, j.foot_f, 1.0), (j.neck, j.elbow_f, j.hand_f, 0.9)];
+    let front = [(j.hip, j.knee_f, j.foot_f, 1.0), (j.shoulder, j.elbow_f, j.hand_f, 0.9)];
     let wgeo = wpn.and_then(|w| weapon_tip(&pl, &j, &b.pose, w).map(|g| (w, g)));
     for pass in 0..2 {
         if pass == 0 && !rim {
@@ -2071,7 +2065,7 @@ fn draw_body(cv: &mut Canvas, b: &Body, h: f32, scarf: Rgb, flash: f32, alpha: f
         let (add, col) = if pass == 0 { (ow, RIM) } else { (0.0, ink) };
         let (hp, nk) = (p(j.hip), p(j.neck));
         cv.line(hp.0, hp.1, nk.0, nk.1, r * 1.15 + add, col, alpha);
-        cv.line(nk.0, nk.1, hd.0, hd.1, r * 0.8 + add, col, alpha);
+        cv.line(nk.0, nk.1, hd.0, hd.1, r * 0.9 + add, col, alpha);
         cv.disc(hd.0, hd.1, hr + add, col, alpha);
         if let Some((w, (tail, tip))) = wgeo {
             let rw = r * 0.45 + add;
@@ -2112,16 +2106,6 @@ fn draw_body(cv: &mut Canvas, b: &Body, h: f32, scarf: Rgb, flash: f32, alpha: f
             curve(cv, p(a), p(m), p(c), r * s * 1.05 + add, r * s * 0.85 + add, col, alpha);
         }
     }
-    // Băng đô.
-    let (ux, uy) = {
-        let nk = p(j.neck);
-        let (dx, dy) = (hd.0 - nk.0, hd.1 - nk.1);
-        let l = (dx * dx + dy * dy).sqrt().max(1e-3);
-        (dx / l, dy / l)
-    };
-    let (nx, ny) = (-uy, ux);
-    let c = (hd.0 + ux * hr * 0.2, hd.1 + uy * hr * 0.2);
-    cv.line(c.0 - nx * hr * 0.92, c.1 - ny * hr * 0.92, c.0 + nx * hr * 0.92, c.1 + ny * hr * 0.92, (hr * 0.2).max(1.0), scarf, alpha);
 }
 
 fn draw_proj(cv: &mut Canvas, p: &Proj, hu: f32) {
@@ -2212,10 +2196,6 @@ fn draw_fx(cv: &mut Canvas, e: &Fx, hu: f32) {
             }
             cv.disc(b.0, b.1, hu * 0.08, 0xC89A5E, al);
             cv.ring(b.0, b.1, hu * 0.04, ow * 0.7, 0x5A3A1C, al, false);
-        }
-        FxK::Text { s, size, col } => {
-            let a = if k > 0.7 { (1.0 - k) / 0.3 } else { 1.0 };
-            cv.text(e.x, e.y, *size, s, *col, a);
         }
         FxK::Bolt { len, seed } => {
             let pts = bolt_pts((e.x, e.y), *len, seed.wrapping_add(e.t as u32 * 31));
