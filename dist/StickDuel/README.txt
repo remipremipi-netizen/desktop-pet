@@ -1,4 +1,4 @@
-STICK DUEL v2.6 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.7 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -41,6 +41,12 @@ Trí tuệ (MỚI):
 - Chọn chiêu theo tình huống: đối thủ có khiên thì vòng ra sau / tóm / đánh từ trên xuống,
   đang thủ phản kích thì lùi chờ, bị hạ thì tranh thủ cường hoá, máu thấp thì lùi hồi khí.
 - Hất tung đối thủ rồi bay theo đá tiếp; không lặp mãi một chiêu.
+
+Cân bằng (v2.7):
+- Hai phong cách thắng xấp xỉ 50/50; đa số hiệp kết thúc sát nút.
+- Bên bị dẫn máu hồi khí nhanh hơn và đánh đau hơn một chút; bên dẫn đánh nhẹ tay hơn.
+- Hồi quang: lần đầu tụt dưới 1/4 máu trong hiệp, võ sĩ bùng sáng, đầy khí, hồi chút máu
+  và được cường hoá một lúc - dễ lật kèo.
 
 Phòng thủ:
 - Đỡ đòn: giảm 90% sát thương. Đỡ ĐÚNG LÚC (đỡ gạt) làm đối thủ bật ra rồi phản đòn ngay.

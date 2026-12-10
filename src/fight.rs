@@ -13,6 +13,8 @@ const RIM: Rgb = 0xF2F2F2;
 const GRAV: f32 = 0.0105;
 /// Máu tối đa (trâu: một hiệp kéo dài khoảng 1,5–2 phút).
 pub const HP: f32 = 300.0;
+const RALLY_BUFF: i32 = 360;
+const RALLY_HEAL: f32 = 0.06;
 
 // ---- Tư thế bổ sung (độ; 0 = phía trước, 90 = xuống, -90 = lên) ----
 pub const ROUND_WIND: Pose = [-100.0, 0.0, 160.0, 120.0, 80.0, 40.0, 95.0, 90.0, -30.0, 100.0, 0.0, 0.0];
@@ -486,6 +488,8 @@ pub struct Fighter {
     shield_fl: f32,
     /// Giáp cứng: trúng đòn không bị khựng, giảm sát thương.
     armor: i32,
+    /// Đã bùng nổ hồi quang trong hiệp này chưa.
+    rally: bool,
     /// Tính cách: 0 = áp sát, 1 = khống chế từ xa.
     style: u8,
     /// Ba chiêu vừa dùng (tránh lặp).
@@ -541,6 +545,7 @@ impl Fighter {
             shield_hp: 0,
             shield_fl: 0.0,
             armor: 0,
+            rally: false,
             style: 0,
             recent: [None; 3],
             hurt_melee: 0.0,
@@ -817,8 +822,10 @@ impl Duel {
         }
         self.shake *= 0.82;
         self.update_fx();
-        for i in 0..2 {
-            self.step(i);
+        // Luân phiên thứ tự xử lý để không bên nào luôn ra đòn trước.
+        let first = (self.tick & 1) as usize;
+        for k in 0..2 {
+            self.step(first ^ k);
         }
         self.update_shadows();
         self.update_proj();
@@ -857,6 +864,7 @@ impl Duel {
                 f.hurt_melee = 0.0;
                 f.hurt_proj = 0.0;
                 f.recent = [None; 3];
+                f.rally = false;
             }
             self.f[l].stun = 0;
             if self.f[w].st == St::Victory {
@@ -904,6 +912,7 @@ impl Duel {
         let bound = self.dom.as_ref().is_some_and(|d| d.owner == o && d.t > 0);
         let quiet = self.paused || self.ko_t > 0 || ost == St::Held;
         let view = self.view(i);
+        let behind = ((self.f[o].hp - self.f[i].hp) / HP).max(0.0);
         let mut act = Act::None;
         {
             let f = &mut self.f[i];
@@ -913,7 +922,7 @@ impl Duel {
                 f.subst_cd -= 1;
             }
             if !quiet {
-                f.en = (f.en + if f.buff > 0 { 0.16 } else { 0.08 }).min(100.0);
+                f.en = (f.en + if f.buff > 0 { 0.16 } else { 0.08 } + behind * 0.12).min(100.0);
             }
             if f.shield > 0 {
                 f.shield -= 1;
@@ -3086,6 +3095,9 @@ impl Duel {
             return false;
         }
         let dmg = if self.f[a].buff > 0 { dmg * 1.3 } else { dmg };
+        // Cân bằng: bên dẫn máu đánh nhẹ tay hơn, bên bị dẫn đánh đau hơn.
+        let lead = (self.f[a].hp - self.f[d].hp) / HP;
+        let dmg = if lead > 0.1 { dmg * (1.0 - ((lead - 0.1) * 0.7).min(0.3)) } else if lead < -0.1 { dmg * (1.0 + ((-lead - 0.1) * 0.5).min(0.2)) } else { dmg };
         if self.f[d].armor > 0 && self.f[d].hp - dmg * 0.4 > 0.0 {
             // Giáp cứng: chịu đòn không khựng.
             let f = &mut self.f[d];
@@ -3117,6 +3129,7 @@ impl Duel {
             f.hurt_proj += dmg;
         }
         f.hp -= dmg;
+        let rally = !f.rally && f.hp > 0.0 && f.hp < HP * 0.25;
         f.flash = if freeze == 0 { 0.5 } else { 1.0 };
         f.en = (f.en + 3.0).min(100.0);
         f.combo = 0;
@@ -3175,7 +3188,31 @@ impl Duel {
             let (x, y) = (self.f[d].b.x, self.f[d].b.y);
             self.fx.push(fx(FxK::Dust { r: hu * 0.06, vx: dir * hu * 0.01 }, x, y, 18));
         }
+        if rally {
+            self.rally(d);
+        }
         true
+    }
+
+    /// Hồi quang: lần đầu tụt dưới 1/4 máu, bùng nổ đầy nội lực và cường hóa.
+    fn rally(&mut self, i: usize) {
+        let hu = self.hu;
+        let r = self.rnd();
+        let f = &mut self.f[i];
+        f.rally = true;
+        f.en = 100.0;
+        f.buff = f.buff.max(RALLY_BUFF);
+        f.hp = (f.hp + HP * RALLY_HEAL).min(HP);
+        let (x, y) = (f.b.x, f.b.y - hu * 0.5);
+        let col = mix(SCARF[i], 0xFFFFFF, 0.35);
+        self.shake = self.shake.max(hu * 0.1);
+        self.fx.push(fx(FxK::Ring { r: hu * 1.8, col }, x, y, 24));
+        self.fx.push(fx(FxK::Ring { r: hu * 1.1, col: 0xFFFFFF }, x, y, 16));
+        self.fx.push(fx(FxK::Burst { r: hu * 1.0, rot: r }, x, y, 14));
+        for n in 0..12 {
+            let a = n as f32 * std::f32::consts::FRAC_PI_6 + r;
+            self.fx.push(fx(FxK::Shard { vx: a.cos() * hu * 0.05, vy: a.sin() * hu * 0.05 - hu * 0.03, col }, x, y, 22));
+        }
     }
 
     fn update_shadows(&mut self) {
@@ -4561,7 +4598,7 @@ fn pick_skill(f: &Fighter, v: &View, r: f32) -> Option<Sk> {
 
 fn decide(f: &mut Fighter, v: &View, r: [f32; 4]) -> Act {
     let agg = f.style == 0;
-    f.think = if f.buff > 0 { 3 + (r[3] * 8.0) as i32 } else if agg { 4 + (r[3] * 10.0) as i32 } else { 6 + (r[3] * 14.0) as i32 };
+    f.think = if f.buff > 0 { 3 + (r[3] * 8.0) as i32 } else if agg { 4 + (r[3] * 10.0) as i32 } else { 5 + (r[3] * 12.0) as i32 };
     if let Some(s) = f.forced.take() {
         return Act::Skill(s);
     }
