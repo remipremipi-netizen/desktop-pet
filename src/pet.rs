@@ -2220,7 +2220,7 @@ impl Pet {
                 } else {
                     3
                 };
-                side(&mut cv, ((tick / div) % 4) as usize, flip, !blink);
+                side(&mut cv, 1 + ((tick * 2 / div) % 8) as usize, flip, !blink);
                 cap.1 = flip;
             }
             State::Stalk => {
@@ -2250,11 +2250,11 @@ impl Pet {
                 } else {
                     Xf::ClimbLeft
                 };
-                side(&mut cv, ((tick / 8) % 4) as usize, false, !blink);
+                side(&mut cv, 1 + ((tick / 4) % 8) as usize, false, !blink);
             }
             State::Ceiling => {
                 cv.xf = Xf::Ceiling;
-                side(&mut cv, ((tick / 6) % 4) as usize, flip, !blink);
+                side(&mut cv, 1 + ((tick / 3) % 8) as usize, flip, !blink);
                 cap.1 = flip;
             }
             State::Hide => {
@@ -2283,7 +2283,7 @@ impl Pet {
                 cap = (false, flip, 0);
             }
             State::Knock if self.phase == 2 => {
-                side(&mut cv, ((tick / 6) % 4) as usize, flip, !blink);
+                side(&mut cv, 1 + ((tick / 3) % 8) as usize, flip, !blink);
                 cap.1 = flip;
             }
             State::Knock => {
@@ -2355,7 +2355,7 @@ impl Pet {
                 cap.0 = false;
             }
             State::PlayBall => {
-                side(&mut cv, ((tick / 3) % 4) as usize, flip, !blink);
+                side(&mut cv, 1 + ((tick * 2 / 3) % 8) as usize, flip, !blink);
                 if self.kick_cd > 30 {
                     paw_reach(&mut cv, flip, true);
                 }

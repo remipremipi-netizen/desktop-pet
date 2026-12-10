@@ -254,10 +254,8 @@ fn stripe(c: i32, r: i32, view: View) -> bool {
                 | (3, 5) | (10, 5) | (2, 7) | (11, 7) | (1, 8) | (12, 8) | (2, 9) | (11, 9) | (3, 4) | (10, 4)
         ),
         View::Side => {
-            (r >= 4 && r <= 6 && (c == 2 || c == 5) && c + r != 8)
-                || (c == 3 && r == 4)
-                || (c == 6 && r == 4)
-                || matches!((c, r), (8, 2) | (7, 3) | (8, 4))
+            ((3..=5).contains(&r) && matches!(c, 2 | 4 | 6) && !(r == 5 && c == 6))
+                || matches!((c, r), (9, 2) | (8, 3) | (1, 5))
         }
         View::Curl => (r >= 5 && r <= 7 && (c == 3 || c == 6)) || matches!((c, r), (9, 4) | (10, 4)),
     }
@@ -347,21 +345,68 @@ pub const LEGS_LOAF: [&str; 2] = [".OOOOMMMMOOOO.", ".ODDPPDDPPDDO."];
 pub const SIDE: [&str; 8] = [
     ".........A..A.",
     "........AEAAEA",
-    ".......OOOOOOO",
-    ".......OOOOOOO",
-    ".OOOOOOOOOOOON",
+    "........OOOOO.",
+    "...OOOOOOOOOOO",
+    "..OOOOOOOOOOON",
     ".OOOOOOOOOOMM.",
     ".OOOOOOOOOMM..",
-    ".DDDDDDDDDD...",
+    "..DDDDDDDDD...",
 ];
 /// Cột trái của mắt (2 ô) khi nhìn nghiêng.
 pub const SIDE_EYE_COL: i32 = 10;
-pub const SIDE_LEGS: [[&str; 2]; 4] = [
-    ["..OO.....OO...", "..PP.....PP..."],
-    [".O..O...O..O..", "P....P.P....P."],
-    ["..OO.....OO...", "..PP.....PP..."],
-    ["..O.O...O.O...", "..P..P..P..P.."],
+
+/// Một chu kỳ bước 8 nhịp: (lệch bàn chân, nhấc chân?) theo nhịp.
+const GAIT: [(i32, bool); 8] = [
+    (1, false),
+    (1, false),
+    (0, false),
+    (0, false),
+    (-1, false),
+    (-1, true),
+    (0, true),
+    (1, true),
 ];
+/// Bốn chân nhìn nghiêng: (cột gốc, lệch pha, chân phía xa?).
+const SIDE_LEG_DEF: [(i32, usize, bool); 4] = [(4, 4, true), (10, 6, true), (2, 0, false), (8, 2, false)];
+
+/// Chân nhìn nghiêng. `frame` 0 = đứng yên; 1..=8 = nhịp bước. Trả về ô chân gần (để kẻ vạch tách).
+fn side_legs(cv: &mut Canvas, frame: usize, flip: bool, r0: i32, short: bool) -> Vec<(i32, i32)> {
+    let mut near = Vec::new();
+    let mut far = Vec::new();
+    for &(base, ph, is_far) in &SIDE_LEG_DEF {
+        let (dx, lift) = if frame == 0 { (0, false) } else { GAIT[(frame - 1 + ph) % 8] };
+        let fur = if is_far { b'D' } else { b'O' };
+        let mut cells: Vec<(i32, i32, u8)> = Vec::new();
+        if short {
+            // Cúi rạp: chân gập, chỉ còn bàn chân.
+            cells.push((base + dx.max(0), r0, b'P'));
+        } else if lift {
+            // Chân nhấc: co lên sát bụng, bàn chân hơi đưa về trước.
+            cells.push((base + dx.max(0), r0, b'P'));
+        } else {
+            cells.push((base, r0, fur));
+            cells.push((base + dx, r0 + 1, b'P'));
+            if dx != 0 {
+                // Chân xiên: thêm ô nối cho liền mạch.
+                cells.push((base + dx, r0, fur));
+            }
+        }
+        for (c, r, ch) in cells {
+            let col = if ch == b'P' && is_far {
+                let p = cv.fur(b'P', c, r, View::Side).unwrap_or(cv.body);
+                blend_px(p, 0xFF20_1820, 0.3)
+            } else {
+                cv.fur(ch, c, r, View::Side).unwrap_or(cv.body)
+            };
+            cv.cat_cell(c, r, col, flip);
+            if is_far { far.push((c, r)) } else { near.push((c, r)) }
+        }
+    }
+    // Chỉ giữ cặp ô gần-xa kề nhau để vẽ vạch tách.
+    near.retain(|n| far.iter().any(|f| f.1 == n.1 && (f.0 - n.0).abs() == 1));
+    let _ = far;
+    near
+}
 
 /// Nằm cuộn tròn ngủ (hàng 3..9), đầu bên phải, đuôi vòng trước bụng.
 pub const CURL: [&str; 7] = [
@@ -679,14 +724,19 @@ pub fn tail_sit(cv: &mut Canvas, tick: u64, flip: bool) {
 
 /// Đuôi khi đi (nhìn nghiêng): dựng lên phía sau, ngọn hơi cong.
 pub fn tail_side(cv: &mut Canvas, tick: u64, flip: bool, low: bool) {
-    let sway = (tick / 14) % 2 == 0;
+    // Đuôi đung đưa êm theo 4 tư thế qua lại (0 1 2 3 2 1 ...).
+    const POSES: [[(i32, i32); 6]; 4] = [
+        [(1, 4), (0, 3), (0, 2), (0, 1), (0, 0), (1, -1)],
+        [(1, 4), (0, 3), (-1, 2), (-1, 1), (-1, 0), (0, -1)],
+        [(1, 4), (0, 4), (-1, 3), (-2, 2), (-2, 1), (-2, 0)],
+        [(1, 4), (0, 4), (-1, 4), (-2, 3), (-3, 2), (-3, 1)],
+    ];
     let cells: [(i32, i32); 6] = if low {
-        // Rình: đuôi duỗi thẳng ra sau, ngọn ve vẩy.
-        [(0, 5), (-1, 5), (-2, 5), (-3, 5), (-4, if sway { 4 } else { 5 }), (-5, if sway { 3 } else { 5 })]
-    } else if sway {
-        [(0, 5), (-1, 4), (-1, 3), (-1, 2), (-1, 1), (0, 0)]
+        let sway = (tick / 10) % 4;
+        [(1, 4), (0, 4), (-1, 4), (-2, 4), (-3, if sway == 1 { 3 } else { 4 }), (-4, if sway == 1 { 2 } else if sway == 3 { 4 } else { 3 })]
     } else {
-        [(0, 5), (-1, 4), (-2, 3), (-2, 2), (-2, 1), (-1, 0)]
+        let k = ((tick / 12) % 6) as usize;
+        POSES[[0, 1, 2, 3, 2, 1][k]]
     };
     for (i, (c, r)) in cells.iter().enumerate() {
         if let Some(col) = cv.fur(b'T', i as i32, 0, View::Side) {
@@ -853,13 +903,17 @@ pub fn side_cat(cv: &mut Canvas, frame: usize, flip: bool, eye_open: bool, tick:
     tail_side(cv, tick, flip, low);
     cv.cat_sprite(&SIDE, 0, flip, View::Side);
     cv.oy = oy;
-    let legs = &SIDE_LEGS[frame % 4];
-    if low {
-        cv.cat_sprite(&legs[1..], 9, flip, View::Side);
-    } else {
-        cv.cat_sprite(legs, 8, flip, View::Side);
-    }
+    let seams = side_legs(cv, frame, flip, if low { 9 } else { 8 }, low);
     cv.outline();
+    // Vạch mảnh tách chân gần với chân xa phía sau.
+    let s = cv.s;
+    let t = (s / 4).max(1);
+    let line = blend_px(OUTLINE, cv.body, 0.25);
+    for (c, r) in seams {
+        let (x, y) = cv.map(c, r, flip);
+        cv.rect(x, y, t, s, line);
+        cv.rect(x + s - t, y, t, s, line);
+    }
     cv.oy += dy * cv.s;
     side_face(cv, flip, eye_open);
     cv.oy = oy;
@@ -891,6 +945,7 @@ pub fn side_body(cv: &mut Canvas, flip: bool, eye_open: bool) {
     tail_side(cv, tick, flip, false);
     cv.cat_sprite(&SIDE, 0, flip, View::Side);
     cv.cat_sprite(&["..OO..........", "..PP.........."], 8, flip, View::Side);
+    cv.cat_sprite(&["....DD........", "....PP........"], 8, flip, View::Side);
     cv.outline();
     side_face(cv, flip, eye_open);
 }
