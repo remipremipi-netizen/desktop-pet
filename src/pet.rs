@@ -9,6 +9,8 @@ use windows_sys::Win32::UI::Shell::DragAcceptFiles;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::bubble::Bubble;
+use crate::prey::{Kind as PreyKind, PreyInfo};
+use crate::stats::Stat;
 use crate::draw::*;
 use crate::sys::{self, plat_ok, Plat};
 
@@ -54,6 +56,24 @@ pub enum State {
     Knock,
     /// Nằm khoanh chân "ổ bánh mì", lim dim.
     Loaf,
+    /// Nằm ngửa phơi bụng khi được vuốt ve nhiều.
+    Belly,
+    /// Cọ đầu vào con trỏ chuột.
+    Rub,
+    /// Xù lông giận vì bị chọc quá nhiều.
+    Angry,
+    /// Quay lưng dỗi.
+    Sulk,
+    /// Khoe chiến lợi phẩm vừa bắt được.
+    Proud,
+    /// Cụng mũi với mèo khác.
+    Boop,
+    /// Vật nhau đùa với mèo khác.
+    Wrestle,
+    /// Mèo mẹ liếm lông cho mèo con.
+    Lick,
+    /// Nằm chắn lên cửa sổ đang dùng, đòi chơi.
+    Block,
 }
 
 /// Thời tiết hiện tại.
@@ -142,6 +162,24 @@ const SAY_SCRATCH: &[&str] = &["Mài móng chút~", "Xoẹt xoẹt!", "Móng s�
 const SAY_BOX: &[&str] = &["Vừa khít!", "Hộp này của tớ!", "Không ai thấy tớ đâu~"];
 const SAY_KNOCK: &[&str] = &["Ối... rơi mất rồi.", "Không phải tớ đâu nha!", "Hì hì~"];
 const SAY_GROOM: &[&str] = &["Rửa mặt cho đẹp~", "Liếm liếm...", "Lông phải mượt chứ!"];
+const SAY_CATCH: &[&str] = &["Bắt được rồi nè sen!", "Tớ là thợ săn số một!", "Quà cho sen đó~"];
+const SAY_MISS: &[&str] = &["Hụt mất rồi!", "Ơ, nó chạy đâu rồi?", "Lần này thôi, lần sau bắt được!"];
+const SAY_FISHING: &[&str] = &["Cá ơi lại đây nào~", "Suỵt... đừng động đậy...", "Cá vàng ngon ghê..."];
+const SAY_BELLY: &[&str] = &["Gãi bụng cho tớ đi~", "Rừ rừ... sướng quá...", "Tớ tin sen nên mới nằm ngửa đó!"];
+const SAY_TRAP: &[&str] = &["Bụng là cái bẫy đó sen!", "Ha! Mắc bẫy rồi nhé!"];
+const SAY_RUB: &[&str] = &["Cọ cọ~", "Thơm mùi sen ghê!", "Của tớ, của tớ~"];
+const SAY_ANGRY: &[&str] = &["Khè!! Đừng chọc tớ nữa!", "Grừ... tớ giận rồi đó!", "Khè khè!!"];
+const SAY_SULK: &[&str] = &["Hứ!", "Không thèm chơi với sen nữa!", "Hứ, tớ dỗi rồi..."];
+const SAY_FORGIVE: &[&str] = &["Thôi được rồi, tha cho sen đó~", "Hết giận rồi, meo~", "Lần sau nhẹ tay nha sen!"];
+const SAY_BOOP: &[&str] = &["Cụng mũi nè~", "Boop!", "Chào bạn mèo!"];
+const SAY_WRESTLE: &[&str] = &["Vật nhau nào!", "Meo!! Tớ thắng!", "Đỡ này!"];
+const SAY_LICK: &[&str] = &["Để mẹ chải lông cho con~", "Con phải sạch sẽ nha!"];
+const SAY_BLOCK: &[&str] = &[
+    "Sen làm việc nhiều rồi, chơi với tớ đi!",
+    "Cửa sổ này giờ là của tớ~",
+    "Nghỉ tay chút đi sen, bấm vào tớ nè!",
+];
+const SAY_PERCH: &[&str] = &["Sen đang làm gì đó? Cho tớ xem với~", "Ngồi đây trông sen làm việc nè!"];
 const SAY_LOAF: &[&str] = &["Chỗ này ấm ghê~", "Lim dim...", "Ngồi trên cao mới là boss."];
 
 /// Con vật đang đứng trên gì.
@@ -173,7 +211,8 @@ pub enum Action {
     Climb,
     JumpWindow,
     Hide,
-    ChaseCursor,
+    /// Thả con mồi (0 chuột, 1 bướm, 2 ruồi) cho mèo săn.
+    Hunt(u8),
     Fish,
     Sneeze,
     Wave,
@@ -190,6 +229,10 @@ pub enum Action {
 
 pub enum Event {
     SpawnBaby(u32),
+    /// Thả con mồi loại (0 chuột, 1 bướm, 2 ruồi) gần (x, y).
+    SpawnPrey(u8, f32, f32),
+    /// Mèo đã bắt được con mồi có id này.
+    Caught(u32),
     /// Đẩy cuộn len với vận tốc (vx, vy).
     KickBall(f32, f32),
 }
@@ -216,6 +259,11 @@ pub struct World<'a> {
     pub weather: Weather,
     pub tet: bool,
     pub ball: Option<BallInfo>,
+    pub prey: &'a [PreyInfo],
+    /// Cửa sổ đang dùng (foreground).
+    pub fg: isize,
+    /// Cho phép mèo nhảy lên cửa sổ đang dùng.
+    pub perch: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -319,6 +367,39 @@ pub struct Pet {
     purring: bool,
     /// Vừa nhận lệnh từ menu: tạm không tự chọn nằm khoanh / ngủ / chui hộp.
     cmd_cd: i32,
+    /// Con mồi đang săn.
+    hunt: Option<u32>,
+    /// Đang vồ (đang bay trên không).
+    pouncing: bool,
+    misses: i32,
+    /// Vừa bắt được: loại con mồi (để khoe sau khi đáp đất).
+    proud: Option<PreyKind>,
+    /// Vuốt ve: độ "vuốt" gần đây và tổng quãng rê chuột.
+    stroke: f32,
+    stroke_total: f32,
+    last_cursor: POINT,
+    /// Số khung hình con trỏ đứng yên.
+    still: i32,
+    /// Các lần bấm gần đây (để biết bị chọc nhiều).
+    clicks: Vec<u64>,
+    trap_done: bool,
+    /// Đang được mẹ liếm lông / nằm sướng: nhắm mắt, thả tim.
+    bliss: i32,
+    /// Phụ kiện đang đeo (0 = không).
+    pub acc: u8,
+    /// Con dẫn đầu (nhảy lên cửa sổ đang dùng).
+    pub lead: bool,
+    fg_cd: i32,
+    block_cd: i32,
+    /// Lún xuống dưới mép cửa sổ bao nhiêu px (nằm chắn thanh tiêu đề).
+    perch_px: f32,
+    /// Bạn chơi cùng (id) khi cụng mũi / vật nhau / liếm lông.
+    pub partner: Option<u32>,
+    /// Thống kê cần cộng (main lấy ra mỗi khung hình).
+    pub stat_q: Vec<Stat>,
+    /// Trạng thái trước khi bị bấm/kéo.
+    drag_prev: State,
+    drag_support: Support,
 }
 
 impl Drop for Pet {
@@ -434,6 +515,26 @@ impl Pet {
                 purring: false,
                 cmd_cd: 0,
                 last_frame: None,
+                hunt: None,
+                pouncing: false,
+                misses: 0,
+                proud: None,
+                stroke: 0.0,
+                stroke_total: 0.0,
+                last_cursor: POINT { x: 0, y: 0 },
+                still: 0,
+                clicks: Vec::new(),
+                trap_done: false,
+                bliss: 0,
+                acc: 0,
+                lead: false,
+                fg_cd: 600,
+                block_cd: 60 * 60 * 5,
+                perch_px: 0.0,
+                partner: None,
+                stat_q: Vec::new(),
+                drag_prev: State::Idle,
+                drag_support: Support::Floor,
             };
             pet.render();
             if show {
@@ -532,12 +633,21 @@ impl Pet {
                 | Box
                 | Knock
                 | Loaf
+                | Belly
+                | Rub
+                | Angry
+                | Sulk
+                | Proud
+                | Boop
+                | Wrestle
+                | Lick
+                | Block
         ) || (self.state == State::Sneeze && self.phase == 0)
     }
 
     /// Đang rảnh (có thể chào hỏi / bị đuổi).
     pub fn is_free(&self) -> bool {
-        matches!(self.state, State::Idle | State::Walk)
+        matches!(self.state, State::Idle | State::Walk | State::Loaf | State::Groom)
     }
 
     pub fn support_key(&self) -> isize {
@@ -667,10 +777,14 @@ impl Pet {
         if !self.grounded() {
             return;
         }
+        if self.state == State::Sulk {
+            self.chat_now(SAY_FORGIVE);
+        }
         self.state = State::Eat;
         self.phase = 0;
         self.timer = 150;
         self.eating = Some(kind);
+        self.stat_q.push(Stat::Feed);
         self.say(match kind {
             0 => "Cá! Cá! Meo meo!",
             1 => "Pate thơm quá đi~",
@@ -772,7 +886,7 @@ impl Pet {
                             return false;
                         }
                         self.x += dx as f32;
-                        self.y = r.top as f32 - bh;
+                        self.y = r.top as f32 - bh + self.perch_px;
                         self.support = Support::Window {
                             hwnd,
                             left: r.left,
@@ -993,7 +1107,7 @@ impl Pet {
     }
 
     /// Hành động chọn từ menu chuột phải.
-    pub fn command(&mut self, a: Action, plats: &[Plat], pets: &[PetInfo]) {
+    pub fn command(&mut self, a: Action, plats: &[Plat], pets: &[PetInfo]) -> Option<Event> {
         let on_ground = self.grounded();
         let w = World {
             cursor: sys::cursor_pos(),
@@ -1008,6 +1122,9 @@ impl Pet {
             weather: self.weather,
             tet: self.tet,
             ball: None,
+            prey: &[],
+            fg: 0,
+            perch: false,
         };
         self.cmd_cd = 900;
         self.hover = -120;
@@ -1034,11 +1151,12 @@ impl Pet {
                 self.start(State::Hide, 300, 500)
             }
             Action::Hide if !self.taskbar_below() => self.say("Không có taskbar ở dưới để trốn rồi~"),
-            Action::ChaseCursor if on_ground => {
-                self.start(State::Chase, 400, 600);
-                self.target = None;
+            Action::Hunt(k) if on_ground => {
+                self.start_hunt(None);
                 self.chat_now(SAY_HUNT);
+                return Some(Event::SpawnPrey(k, self.cx(), self.feet()));
             }
+            Action::Hunt(k) => return Some(Event::SpawnPrey(k, self.cx(), self.feet())),
             Action::Fish if on_ground => self.start_fish(),
             Action::Sneeze if on_ground => self.start(State::Sneeze, 45, 46),
             Action::Wave if on_ground => self.start(State::Wave, 120, 200),
@@ -1052,11 +1170,117 @@ impl Pet {
             Action::Loaf if on_ground => self.start_loaf(),
             _ => {}
         }
+        None
     }
 
     fn start_fish(&mut self) {
-        self.start(State::Fish, 180, 500);
-        self.timer2 = self.rand(900, 1800);
+        self.start(State::Fish, 120, 300);
+        self.timer2 = self.rand(1200, 2400);
+        self.misses = 0;
+        self.chat_auto(SAY_FISHING);
+    }
+
+    /// Đi săn: `id` = con mồi cụ thể, None = con gần nhất.
+    fn start_hunt(&mut self, id: Option<u32>) {
+        self.start(State::Chase, 900, 1400);
+        self.target = None;
+        self.hunt = id;
+        self.misses = 0;
+        self.pouncing = false;
+    }
+
+    fn start_angry(&mut self) {
+        self.state = State::Angry;
+        self.timer = 110;
+        self.phase = 0;
+        self.cheer(-8.0);
+        self.clicks.clear();
+        let t = self.pick(SAY_ANGRY);
+        self.say(t);
+    }
+
+    fn start_belly(&mut self) {
+        self.state = State::Belly;
+        self.timer = self.rand(300, 480);
+        self.trap_done = false;
+        self.stroke_total = 0.0;
+        self.chat_now(SAY_BELLY);
+        self.spawn_heart();
+    }
+
+    fn start_block(&mut self) {
+        self.state = State::Block;
+        self.timer = self.rand(420, 700);
+        self.block_cd = 60 * 60 * self.rand(8, 15);
+        let t = self.pick(SAY_BLOCK);
+        self.say(t);
+    }
+
+    /// Có thể bắt đầu chơi với mèo khác không.
+    pub fn social_ready(&self) -> bool {
+        self.social_cd == 0 && self.is_free() && self.cmd_cd == 0
+    }
+
+    /// Cụng mũi với bạn `id` đứng ở `other_cx`.
+    pub fn start_boop(&mut self, id: u32, other_cx: f32) {
+        self.face(other_cx);
+        self.state = State::Boop;
+        self.phase = 0;
+        self.timer = 220;
+        self.partner = Some(id);
+        self.social_cd = 1800;
+        if self.rand(0, 2) == 0 {
+            self.chat_auto(SAY_BOOP);
+        }
+    }
+
+    pub fn start_wrestle(&mut self, id: u32, other_cx: f32) {
+        self.face(other_cx);
+        self.state = State::Wrestle;
+        self.phase = 0;
+        self.timer = self.rand(220, 320);
+        self.partner = Some(id);
+        self.social_cd = 2000;
+        if self.rand(0, 2) == 0 {
+            self.chat_auto(SAY_WRESTLE);
+        }
+    }
+
+    /// Mèo mẹ đi tới liếm lông cho con `id`.
+    pub fn start_lick(&mut self, id: u32, other_cx: f32) {
+        self.face(other_cx);
+        self.state = State::Lick;
+        self.phase = 0;
+        self.timer = 360;
+        self.partner = Some(id);
+        self.social_cd = 2400;
+        self.chat_auto(SAY_LICK);
+    }
+
+    /// Được liếm lông / nằm sướng một lúc.
+    pub fn start_bliss(&mut self, frames: i32) {
+        self.state = State::Loaf;
+        self.timer = frames;
+        self.bliss = frames;
+        self.social_cd = 2400;
+    }
+
+    /// Ngủ cùng nhau.
+    pub fn start_nap(&mut self, frames: i32) {
+        self.state = State::Sleep;
+        self.timer = frames;
+        self.social_cd = 3000;
+    }
+
+    /// Ăn mừng to: pháo hoa + tim (xong nhiệm vụ, lên cấp).
+    pub fn party(&mut self) {
+        for _ in 0..3 {
+            self.firework();
+        }
+        self.spawn_heart();
+        if self.grounded() && matches!(self.state, State::Idle | State::Walk | State::Loaf | State::Groom) {
+            self.jump();
+        }
     }
 
     /// Chạy nhanh ra bức tường gần nhất để leo.
@@ -1132,7 +1356,7 @@ impl Pet {
             Sleep,
             Wave,
             Parachute,
-            ChaseCursor,
+            Hunt,
             Hide,
             Fish,
             Sneeze,
@@ -1162,7 +1386,7 @@ impl Pet {
             ),
             (3, A::Wave),
             (2, A::Parachute),
-            (6, A::ChaseCursor),
+            (if w.prey.is_empty() { 0 } else { 30 }, A::Hunt),
             (
                 if on_floor && self.taskbar_below() {
                     3
@@ -1245,9 +1469,8 @@ impl Pet {
             }
             A::Wave => self.start(State::Wave, 90, 160),
             A::Parachute => self.respawn_top(),
-            A::ChaseCursor => {
-                self.start(State::Chase, 300, 500);
-                self.target = None;
+            A::Hunt => {
+                self.start_hunt(None);
                 if self.rand(0, 2) == 0 {
                     self.chat_auto(SAY_HUNT);
                 }
@@ -1318,27 +1541,97 @@ impl Pet {
         self.weather = w.weather;
         self.tet = w.tet;
         self.weather_particles();
+        let sf = self.sf();
+        if self.fg_cd > 0 {
+            self.fg_cd -= 1;
+        }
+        if self.block_cd > 0 {
+            self.block_cd -= 1;
+        }
+        // Lún xuống chắn thanh tiêu đề khi nằm vạ (Block), từ từ trồi lên lại.
+        let want = if self.state == State::Block { 7.0 * self.scale as f32 } else { 0.0 };
+        self.perch_px += (want - self.perch_px).clamp(-0.6 * sf, 0.6 * sf);
+        if self.perch_px.abs() < 0.3 && want == 0.0 {
+            self.perch_px = 0.0;
+        }
         // Rê chuột lên mèo = vuốt ve: kêu rừ rừ, thả tim; ~1 giây thì nói chỉ số no/vui.
+        // Vuốt qua lại nhiều -> nằm ngửa phơi bụng; con trỏ đứng yên cạnh đầu -> mèo cọ đầu vào.
         let (bw, bh) = self.box_px();
         let c = w.cursor;
+        let moved = (c.x - self.last_cursor.x).abs() + (c.y - self.last_cursor.y).abs();
+        self.last_cursor = c;
+        self.still = if moved == 0 { self.still + 1 } else { 0 };
         let over = (c.x as f32) >= self.x
             && (c.x as f32) <= self.x + bw
             && (c.y as f32) >= self.y
             && (c.y as f32) <= self.y + bh;
         if over && !self.dragging && self.grounded() {
             self.hover += 1;
-            if self.hover == 50 {
+            self.stroke = self.stroke * 0.95 + moved.min(60) as f32;
+            self.stroke_total += moved.min(60) as f32;
+            if self.hover == 50 && self.state != State::Sulk {
                 let t = format!("{} {}", self.pick(SAY_PURR), self.status_text());
                 self.say(&t);
             }
-            if self.hover > 50 && self.hover % 45 == 0 {
+            if self.hover > 50 && self.hover % 45 == 0 && self.state != State::Sulk {
                 self.spawn_heart();
                 self.cheer(0.5);
             }
+            if self.hover > 0 && self.hover % 60 == 0 {
+                self.stat_q.push(Stat::Pet);
+            }
+            match self.state {
+                State::Idle | State::Loaf | State::Groom | State::Rub
+                    if self.stroke_total > 900.0 * sf && self.stroke > 25.0 =>
+                {
+                    self.start_belly();
+                }
+                State::Belly if self.hover > 220 && !self.trap_done => {
+                    self.trap_done = true;
+                    if self.rand(0, 3) == 0 {
+                        // Bụng là cái bẫy!
+                        self.state = State::Angry;
+                        self.timer = 70;
+                        self.phase = 1;
+                        self.chat_now(SAY_TRAP);
+                    }
+                }
+                State::Sulk if self.hover > 150 => {
+                    self.start(State::Idle, 60, 120);
+                    self.chat_now(SAY_FORGIVE);
+                    self.spawn_heart();
+                    self.cheer(5.0);
+                }
+                _ => {}
+            }
         } else {
             self.hover = 0;
+            self.stroke *= 0.9;
+            self.stroke_total *= 0.997;
+            // Con trỏ đứng yên sát đầu mèo: mèo cọ đầu vào.
+            let near_head = (c.x as f32 - self.cx()).abs() < 45.0 * sf
+                && (c.y as f32) > self.y - 50.0 * sf
+                && (c.y as f32) < self.y + bh * 0.5;
+            if self.state == State::Idle && near_head && self.still > 50 && !self.dragging && self.cmd_cd == 0 {
+                self.face(c.x as f32);
+                self.state = State::Rub;
+                self.timer = self.rand(200, 320);
+                if self.rand(0, 2) == 0 {
+                    self.chat_now(SAY_RUB);
+                }
+            }
+            if self.state == State::Rub && !near_head {
+                self.start(State::Idle, 30, 90);
+                self.cmd_cd = 600;
+            }
         }
-        self.purring = self.hover > 30;
+        self.purring = self.hover > 30 || self.bliss > 0;
+        if self.bliss > 0 {
+            self.bliss -= 1;
+            if self.bliss % 50 == 0 {
+                self.spawn_heart();
+            }
+        }
         if self.say_timer > 0 {
             self.say_timer -= 1;
             if self.say_timer == 0 {
@@ -1372,7 +1665,6 @@ impl Pet {
             }
         }
 
-        let sf = self.sf();
         let mut ev = None;
 
         if self.grounded() {
@@ -1380,6 +1672,7 @@ impl Pet {
         }
         if self.grounded() {
             self.global_triggers(w);
+            self.perch_check(w);
         }
 
         match self.state {
@@ -1409,6 +1702,11 @@ impl Pet {
                 self.vy += GRAVITY * sf;
                 self.y += self.vy;
                 self.x += self.vx;
+                if self.pouncing {
+                    if let Some(e) = self.check_catch(w) {
+                        ev = Some(e);
+                    }
+                }
                 let (l, r) = (
                     self.area.left as f32,
                     (self.area.right - BODY_W * self.scale) as f32,
@@ -1422,12 +1720,13 @@ impl Pet {
                     let hard = self.vy > 11.0 * sf;
                     self.vx = 0.0;
                     self.vy = 0.0;
-                    if hard {
+                    if hard && !self.pouncing && self.proud.is_none() {
                         self.state = State::Dizzy;
                         self.timer = 160;
                         self.chat_now(SAY_DIZZY);
                     } else {
                         self.land();
+                        self.after_pounce(w);
                     }
                 }
             }
@@ -1468,6 +1767,70 @@ impl Pet {
             }
             State::Idle | State::Wave | State::Dizzy | State::Sign | State::Groom => {
                 ev = self.tick_timer(w);
+            }
+            State::Belly => {
+                if self.tick % 40 == 0 && self.hover > 0 {
+                    self.spawn_heart();
+                }
+                self.timer -= 1;
+                if self.timer <= 0 {
+                    self.start(State::Idle, 40, 90);
+                }
+            }
+            State::Rub => {
+                if self.tick % 35 == 0 {
+                    self.spawn_heart();
+                    self.cheer(0.3);
+                }
+                if self.tick % 60 == 0 {
+                    self.stat_q.push(Stat::Pet);
+                }
+                self.timer -= 1;
+                if self.timer <= 0 {
+                    self.start(State::Idle, 60, 120);
+                    self.cmd_cd = 600;
+                }
+            }
+            State::Angry => {
+                self.timer -= 1;
+                if self.timer <= 0 {
+                    if self.phase == 1 {
+                        // Chỉ "bẫy" đùa: quay lại bình thường.
+                        self.start(State::Idle, 40, 80);
+                    } else {
+                        self.start(State::Sulk, 600, 1000);
+                        self.chat_now(SAY_SULK);
+                    }
+                }
+            }
+            State::Sulk => {
+                self.timer -= 1;
+                if self.tick % 400 == 0 && self.rand(0, 2) == 0 {
+                    self.chat_now(SAY_SULK);
+                }
+                if self.timer <= 0 {
+                    self.start(State::Idle, 60, 120);
+                    self.chat_now(SAY_FORGIVE);
+                }
+            }
+            State::Proud => {
+                if self.tick % 50 == 0 {
+                    self.spawn_heart();
+                }
+                self.timer -= 1;
+                if self.timer <= 0 {
+                    self.start(State::Idle, 60, 120);
+                }
+            }
+            State::Boop | State::Wrestle | State::Lick => self.update_social(w),
+            State::Block => {
+                self.timer -= 1;
+                if self.tick % 70 == 0 {
+                    self.spawn_heart();
+                }
+                if self.timer <= 0 || self.support == Support::Floor {
+                    self.start(State::Idle, 60, 120);
+                }
             }
             State::Loaf => {
                 if self.tick % 90 == 0 && self.rand(0, 3) == 0 {
@@ -1536,18 +1899,25 @@ impl Pet {
                 }
             }
             State::Stalk => {
-                // Cúi rạp rình con trỏ, ngoáy mông rồi vồ.
-                let tx = w.cursor.x as f32;
-                self.face(tx);
-                self.timer -= 1;
-                if self.timer <= 0 {
-                    let feet = self.feet();
-                    let cy = (w.cursor.y as f32).clamp(feet - 200.0 * sf, feet);
-                    let tx = tx.clamp(self.cx() - 220.0 * sf, self.cx() + 220.0 * sf);
-                    self.jump_to(tx, cy);
-                    self.chat_now(SAY_POUNCE);
-                    self.cheer(4.0);
-                    self.spawn_heart();
+                // Cúi rạp rình con mồi, ngoáy mông rồi vồ.
+                let prey = self.hunt.and_then(|id| w.prey.iter().find(|p| p.id == id)).copied();
+                match prey {
+                    None => self.start(State::Idle, 40, 80),
+                    Some(p) => {
+                        self.face(p.cx);
+                        self.timer -= 1;
+                        if self.timer <= 0 {
+                            let feet = self.feet();
+                            let s = self.scale as f32;
+                            // Bay: nhảy sao cho thân chạm con mồi; chuột: vồ xuống ngay chỗ nó.
+                            let target = if p.ground { feet } else { (p.cy + 5.0 * s).clamp(feet - 220.0 * sf, feet) };
+                            let lead = if p.ground { self.dir as f32 * 12.0 * sf } else { 0.0 };
+                            let tx = (p.cx + lead).clamp(self.cx() - 240.0 * sf, self.cx() + 240.0 * sf);
+                            self.jump_to(tx, target);
+                            self.pouncing = true;
+                            self.chat_now(SAY_POUNCE);
+                        }
+                    }
                 }
             }
             State::Dance => {
@@ -1667,6 +2037,10 @@ impl Pet {
                 } else if self.timer <= 0 {
                     self.spawn_heart();
                     match self.eating.take() {
+                        Some(4) => {
+                            self.hunger = (self.hunger - 20.0).max(0.0);
+                            self.cheer(6.0);
+                        }
                         Some(_) => {
                             self.hunger = (self.hunger - 45.0).max(0.0);
                             self.cheer(12.0);
@@ -1681,24 +2055,53 @@ impl Pet {
                 }
             }
             State::Fish => {
+                // Ngồi cạnh bể cá: rình (0) -> khều (1) -> cá bay lên (2).
                 self.timer -= 1;
                 self.timer2 -= 1;
-                if self.timer <= 0 {
-                    if self.phase == 0 {
-                        self.phase = 1;
-                        self.timer = 50;
-                    } else {
-                        // Câu được cá!
-                        let (fx, fy) = self.body_px(18.0, 12.0, self.dir < 0);
-                        let vx = -self.dir as f32 * 1.4 * sf;
-                        self.spawn(PKind::Fish, fx, fy, vx, -5.5 * sf, 70);
-                        self.spawn_heart();
-                        self.chat_auto(SAY_FISH);
-                        self.phase = 0;
-                        self.timer = self.rand(240, 600);
+                if self.phase == 1 && self.timer % 6 == 0 {
+                    let (bx, by) = self.body_px(17.0, 4.0, self.dir < 0);
+                    for _ in 0..3 {
+                        let vx = self.randf(-1.2, 1.2) * sf;
+                        let vy = -self.randf(1.0, 2.6) * sf;
+                        self.spawn(PKind::Spray, bx, by, vx, vy, 30);
                     }
                 }
-                if self.timer2 <= 0 {
+                if self.timer <= 0 {
+                    match self.phase {
+                        0 => {
+                            self.phase = 1;
+                            self.timer = 30;
+                        }
+                        1 => {
+                            let chance = 30 + self.misses * 20;
+                            if self.rand(0, 100) < chance {
+                                // Bắt được: cá vọt lên rồi rơi vào miệng mèo.
+                                self.phase = 2;
+                                self.timer = 45;
+                                let (fx, fy) = self.body_px(18.0, 5.0, self.dir < 0);
+                                let vx = -self.dir as f32 * 1.6 * sf;
+                                self.spawn(PKind::Fish, fx, fy, vx, -4.5 * sf, 45);
+                                self.chat_now(SAY_FISH);
+                            } else {
+                                self.misses += 1;
+                                self.phase = 0;
+                                self.timer = self.rand(90, 220);
+                                if self.rand(0, 2) == 0 {
+                                    self.chat_now(SAY_MISS);
+                                }
+                            }
+                        }
+                        _ => {
+                            self.stat_q.push(Stat::Fish);
+                            self.cheer(8.0);
+                            self.state = State::Eat;
+                            self.phase = 0;
+                            self.timer = 110;
+                            self.eating = Some(4);
+                        }
+                    }
+                }
+                if self.timer2 <= 0 && self.phase == 0 {
                     self.start(State::Idle, 60, 120);
                 }
             }
@@ -1817,6 +2220,7 @@ impl Pet {
             let vx = d * self.randf(4.0, 9.0) * sf;
             let vy = -self.randf(3.0, 9.0) * sf;
             ev = Some(Event::KickBall(vx, vy));
+            self.stat_q.push(Stat::Kick);
             self.kick_cd = 45;
             self.cheer(3.0);
             self.spawn_heart();
@@ -1860,36 +2264,215 @@ impl Pet {
 
     fn update_chase(&mut self, w: &World) -> Option<Event> {
         let sf = self.sf();
-        let tx = match self.target {
-            None => Some(w.cursor.x as f32),
-            Some(id) => w.pets.iter().find(|p| p.id == id).map(|p| p.cx),
-        };
-        let Some(tx) = tx else {
-            self.start(State::Idle, 60, 120);
+        if let Some(id) = self.target {
+            // Đuổi mèo khác.
+            let Some(tx) = w.pets.iter().find(|p| p.id == id).map(|p| p.cx) else {
+                self.start(State::Idle, 60, 120);
+                return None;
+            };
+            self.face(tx);
+            if (tx - self.cx()).abs() > 6.0 {
+                let sp = if self.parent.is_some() { 1.8 } else { 2.4 } * sf;
+                self.walk_step(sp);
+            }
+            self.timer -= 1;
+            if self.timer <= 0 {
+                self.target = None;
+                return self.pick_next(w);
+            }
+            return None;
+        }
+        // Săn mồi: con đang săn, hoặc con gần nhất.
+        let cx = self.cx();
+        let prey = self
+            .hunt
+            .and_then(|id| w.prey.iter().find(|p| p.id == id))
+            .or_else(|| {
+                w.prey.iter().min_by(|a, b| {
+                    (a.cx - cx).abs().partial_cmp(&(b.cx - cx).abs()).unwrap_or(std::cmp::Ordering::Equal)
+                })
+            })
+            .copied();
+        self.timer -= 1;
+        let Some(p) = prey else {
+            // Chưa thấy mồi (vừa thả, sắp chui ra): đứng ngó; lâu quá thì thôi.
+            self.hunt = None;
+            self.timer -= 3;
+            if self.timer <= 0 {
+                self.start(State::Idle, 60, 120);
+            }
             return None;
         };
-        self.face(tx);
-        let dx = tx - self.cx();
-        if dx.abs() > 6.0 {
-            let sp = if self.parent.is_some() { 1.8 } else { 2.4 } * sf;
-            self.walk_step(sp);
+        self.hunt = Some(p.id);
+        self.face(p.cx);
+        let dx = p.cx - cx;
+        let feet = self.feet();
+        let reach_y = p.cy > feet - 230.0 * sf && p.cy < feet + 10.0;
+        let on_floor_prey = !p.ground || self.support == Support::Floor;
+        if dx.abs() < 110.0 * sf && reach_y && on_floor_prey {
+            // Đủ gần: cúi rạp rình rồi vồ.
+            self.state = State::Stalk;
+            self.timer = self.rand(40, 90);
+            return None;
         }
-        if self.target.is_none() {
-            let feet = self.feet();
-            let cy = w.cursor.y as f32;
-            if dx.abs() < 120.0 * sf && cy > feet - 200.0 * sf && cy < feet + 10.0 {
-                // Tới gần con trỏ: cúi rạp rình rồi vồ.
-                self.state = State::Stalk;
-                self.timer = self.rand(50, 110);
-                return None;
-            }
+        if p.ground && self.support != Support::Floor {
+            // Chuột chạy dưới đất mà mình đang trên cửa sổ: nhảy xuống.
+            let d = if dx > 0.0 { 1.0 } else { -1.0 };
+            self.fall_off(d * 2.0 * sf, -3.0 * sf);
+            return None;
         }
-        self.timer -= 1;
+        let sp = if self.parent.is_some() { 1.9 } else { 2.5 } * sf;
+        self.walk_step(sp);
         if self.timer <= 0 {
-            self.target = None;
-            return self.pick_next(w);
+            self.hunt = None;
+            self.chat_now(SAY_MISS);
+            self.start(State::Idle, 60, 120);
         }
         None
+    }
+
+    /// Đang vồ: chạm con mồi thì bắt được.
+    fn check_catch(&mut self, w: &World) -> Option<Event> {
+        let id = self.hunt?;
+        let p = w.prey.iter().find(|p| p.id == id)?;
+        let s = self.scale as f32;
+        let (bw, bh) = self.box_px();
+        let hit = (p.cx - self.cx()).abs() < bw * (0.55 + 0.15 * self.misses as f32) && p.cy > self.y - 3.0 * s && p.cy < self.y + bh + 2.0 * s;
+        if !hit {
+            return None;
+        }
+        self.pouncing = false;
+        self.hunt = None;
+        self.proud = Some(p.kind);
+        self.stat_q.push(if p.kind == PreyKind::Mouse { Stat::Mouse } else { Stat::Bug });
+        self.cheer(10.0);
+        self.spawn_heart();
+        Some(Event::Caught(p.id))
+    }
+
+    /// Vừa đáp đất sau cú vồ: khoe chiến lợi phẩm hoặc thử lại.
+    fn after_pounce(&mut self, w: &World) {
+        if let Some(kind) = self.proud.take() {
+            self.state = State::Proud;
+            self.timer = 260;
+            self.phase = if kind == PreyKind::Mouse { 1 } else { 0 };
+            self.chat_now(SAY_CATCH);
+            return;
+        }
+        if !self.pouncing {
+            return;
+        }
+        self.pouncing = false;
+        self.misses += 1;
+        let alive = self.hunt.is_some_and(|id| w.prey.iter().any(|p| p.id == id));
+        if alive && self.misses < 4 {
+            self.state = State::Chase;
+            self.timer = 600;
+            if self.rand(0, 2) == 0 {
+                self.chat_now(SAY_MISS);
+            }
+        } else {
+            self.hunt = None;
+            if alive {
+                self.say("Mệt quá... tha cho nó lần này!");
+            }
+        }
+    }
+
+    /// Chơi với bạn: đi tới gần rồi cụng mũi / vật nhau / liếm lông.
+    fn update_social(&mut self, w: &World) {
+        let sf = self.sf();
+        let s = self.scale as f32;
+        let Some(o) = self.partner.and_then(|id| w.pets.iter().find(|p| p.id == id)).copied() else {
+            self.start(State::Idle, 60, 120);
+            return;
+        };
+        self.face(o.cx);
+        let dx = o.cx - self.cx();
+        let touch = match self.state {
+            State::Boop => 12.0 * s,
+            State::Lick => 13.0 * s,
+            _ => 10.0 * s,
+        };
+        if self.phase == 0 {
+            // Đi lại gần.
+            if dx.abs() > touch {
+                self.walk_step(1.4 * sf);
+            } else {
+                self.phase = 1;
+                if self.state == State::Boop {
+                    let (hx, hy) = (self.cx() + dx / 2.0, self.y);
+                    self.spawn(PKind::Heart, hx, hy, 0.0, -0.8 * sf, 70);
+                }
+            }
+        } else if self.state == State::Wrestle {
+            // Lao vào rồi lùi lại, bụi bay.
+            let lunge = ((self.timer / 25) % 2 == 0) as i32 as f32 * 2.0 - 1.0;
+            if (dx.abs() > touch * 0.7 || lunge < 0.0) && dx.abs() < touch * 2.0 {
+                self.walk_step(lunge * 1.6 * sf);
+            }
+            if self.tick % 10 == 0 {
+                let (px, py) = (self.cx() + dx / 2.0, self.feet() - 2.0 * s);
+                let vx = self.randf(-1.5, 1.5) * sf;
+                self.spawn(PKind::Dust, px, py, vx, -1.0 * sf, 25);
+            }
+        } else if self.tick % 45 == 0 {
+            let (hx, hy) = (self.cx() + dx / 2.0, self.y);
+            self.spawn(PKind::Heart, hx, hy, 0.0, -0.8 * sf, 70);
+        }
+        self.timer -= 1;
+        if self.timer <= 0 || (self.phase == 0 && dx.abs() > 400.0 * sf) {
+            self.partner = None;
+            self.cheer(6.0);
+            self.start(State::Idle, 60, 120);
+        }
+    }
+
+    /// Con dẫn đầu: nhảy lên cửa sổ đang dùng, thỉnh thoảng nằm vạ chắn thanh tiêu đề.
+    fn perch_check(&mut self, w: &World) {
+        if !self.lead || !w.perch || self.fg_cd > 0 || self.parent.is_some() {
+            return;
+        }
+        if !matches!(self.state, State::Idle | State::Walk | State::Loaf | State::Groom) {
+            return;
+        }
+        self.fg_cd = 150;
+        if w.fg == 0 {
+            return;
+        }
+        if self.support.key() == w.fg {
+            if self.block_cd == 0 && self.rand(0, 6) == 0 {
+                self.start_block();
+            }
+            return;
+        }
+        let Some(i) = w.plats.iter().position(|p| p.hwnd as isize == w.fg) else {
+            return;
+        };
+        let r = w.plats[i].rect;
+        let bw = self.box_px().0;
+        if ((r.right - r.left) as f32) < bw * 1.5 {
+            return;
+        }
+        let sf = self.sf();
+        let near_x = self.cx().clamp(r.left as f32, r.right as f32);
+        if (near_x - self.cx()).abs() > 500.0 * sf && self.support == Support::Floor {
+            // Xa quá: đi bộ lại gần trước rồi mới nhảy.
+            self.start(State::Walk, 200, 300);
+            self.dir = if near_x > self.cx() { 1 } else { -1 };
+            self.fg_cd = 120;
+            return;
+        }
+        let (l, rr) = (r.left as f32 + bw / 2.0, r.right as f32 - bw / 2.0);
+        // Ngồi gần góc phải thanh tiêu đề (ít che chữ), hoặc chỗ trống khác.
+        let xs = [rr - 60.0 * self.sf(), (l + rr) / 2.0, self.cx().clamp(l, rr), l];
+        if let Some(&tx) = xs.iter().find(|&&x| x >= l && x <= rr && plat_ok(w.plats, i, x, &self.area)) {
+            self.jump_to(tx, r.top as f32);
+            self.fg_cd = 900;
+            if self.rand(0, 3) == 0 {
+                self.chat_auto(SAY_PERCH);
+            }
+        }
     }
 
     fn update_hide(&mut self) {
@@ -1960,6 +2543,8 @@ impl Pet {
 
     pub fn begin_drag(&mut self) {
         let pt = sys::cursor_pos();
+        self.drag_prev = self.state;
+        self.drag_support = self.support;
         if self.state == State::Climb {
             // Gỡ khỏi tường: đổi lại hộp thân nằm ngang.
             self.state = State::Idle;
@@ -2005,11 +2590,43 @@ impl Pet {
         let sf = self.sf();
         let speed = self.drag_vx.hypot(self.drag_vy);
         if !self.drag_moved {
-            self.jump();
-            self.spawn_heart();
-            self.cheer(3.0);
-            if self.rand(0, 2) == 0 {
-                self.chat_now(SAY_CLICK);
+            // Bấm nhẹ: đếm số lần chọc trong ~4 giây.
+            let now = self.tick;
+            self.clicks.retain(|&t| now - t < 240);
+            self.clicks.push(now);
+            self.perch_px = 0.0;
+            match self.drag_prev {
+                State::Sulk => {
+                    self.state = State::Sulk;
+                    self.timer += 120;
+                    self.chat_now(SAY_SULK);
+                }
+                State::Angry => {
+                    self.state = State::Angry;
+                    self.timer = 60;
+                }
+                State::Block => {
+                    // Bấm vào mèo đang nằm vạ: nó vui vì được chú ý.
+                    self.start(State::Wave, 100, 140);
+                    self.say("Yay! Sen chơi với tớ rồi~");
+                    self.spawn_heart();
+                    self.cheer(6.0);
+                }
+                _ if self.clicks.len() >= 5 && self.parent.is_none() || self.clicks.len() >= 6 => {
+                    self.start_angry();
+                }
+                _ => {
+                    self.jump();
+                    self.spawn_heart();
+                    self.cheer(3.0);
+                    if self.rand(0, 2) == 0 {
+                        self.chat_now(SAY_CLICK);
+                    }
+                }
+            }
+            if matches!(self.state, State::Sulk | State::Angry | State::Wave) {
+                // Giữ chỗ đứng (không bị coi là bị nhấc lên).
+                self.support = self.drag_support;
             }
         } else if speed > 6.0 * sf {
             let lim = 22.0 * sf;
@@ -2234,7 +2851,7 @@ impl Pet {
             State::Wave => {
                 sit(&mut cv);
                 front(&mut cv, &LEGS_A, false, open(look), Mouth::Open);
-                arm(&mut cv, false, (tick / 10) % 2 == 0);
+                wave_arm(&mut cv, false, tick);
             }
             State::Sleep => {
                 curl(&mut cv, tick);
@@ -2304,14 +2921,14 @@ impl Pet {
                 };
                 let eyes = if self.phase == 1 {
                     Eyes::Closed
-                } else if self.eating.is_some_and(|k| k > 0) {
+                } else if self.eating.is_some_and(|k| k > 0 && k != 4) {
                     Eyes::Down
                 } else {
                     open(0)
                 };
                 front(&mut cv, &LEGS_A, false, eyes, chew);
                 match self.eating {
-                    Some(k) if self.phase == 0 => food(&mut cv, k, (self.timer + 29) / 30),
+                    Some(k) if self.phase == 0 => food(&mut cv, if k == 4 { 0 } else { k }, (self.timer + 29) / 30),
                     None if self.phase == 0 && self.timer > 100 => {
                         paper(&mut cv, 1 + (self.timer - 100) / 17)
                     }
@@ -2330,13 +2947,10 @@ impl Pet {
                 arm(&mut cv, true, !beat);
             }
             State::Fish => {
-                side(&mut cv, 0, flip, !blink);
-                let bob = if self.phase == 1 {
-                    ((tick / 3) % 2) as i32
-                } else {
-                    ((tick / 40) % 2) as i32 / 2
-                };
-                rod(&mut cv, flip, bob);
+                // Ngồi rình bể cá, khều nước.
+                side_body(&mut cv, flip, !blink || self.phase == 1);
+                paw_dip(&mut cv, flip, self.phase == 1 && (tick / 5) % 2 == 0);
+                fish_bowl(&mut cv, flip, tick, self.phase != 2, self.phase == 1);
                 cap.1 = flip;
             }
             State::Sneeze => {
@@ -2361,6 +2975,64 @@ impl Pet {
                 }
                 cap.1 = flip;
             }
+            State::Belly => {
+                belly_up(&mut cv, tick);
+                cap.0 = false;
+            }
+            State::Rub => {
+                // Nghiêng người cọ đầu về phía con trỏ.
+                let lean = ((tick as f32 * 0.12).sin() * s as f32 * 0.8) as i32 + self.dir * s / 2;
+                cv.ox += lean;
+                sit(&mut cv);
+                front(&mut cv, &LEGS_A, false, Eyes::Closed, Mouth::None);
+            }
+            State::Angry => {
+                if (tick / 2) % 2 == 0 {
+                    shake = if tick % 4 == 0 { 1 } else { -1 };
+                }
+                arch_angry(&mut cv, flip, tick);
+                cap.1 = flip;
+            }
+            State::Sulk => {
+                back_view(&mut cv, tick);
+            }
+            State::Proud => {
+                sit(&mut cv);
+                let eyes = if (tick / 90) % 3 == 0 { open(0) } else { Eyes::Closed };
+                front(&mut cv, &LEGS_A, false, eyes, Mouth::None);
+                if self.phase == 1 {
+                    trophy_mouse(&mut cv);
+                }
+            }
+            State::Boop => {
+                let f = if self.phase == 0 { 1 + ((tick / 3) % 8) as usize } else { 0 };
+                side(&mut cv, f, flip, self.phase == 0 && !blink);
+                cap.1 = flip;
+            }
+            State::Wrestle => {
+                let hop = if self.phase == 1 { (((tick as f32) * 0.25).sin().abs() * 3.0 * s as f32) as i32 } else { 0 };
+                cv.oy -= hop;
+                side(&mut cv, 1 + ((tick / 2) % 8) as usize, flip, true);
+                if self.phase == 1 && (tick / 8) % 2 == 0 {
+                    paw_reach(&mut cv, flip, true);
+                }
+                cv.oy += hop;
+                cap.1 = flip;
+            }
+            State::Lick => {
+                if self.phase == 0 {
+                    side(&mut cv, 1 + ((tick / 3) % 8) as usize, flip, !blink);
+                } else {
+                    side_body(&mut cv, flip, false);
+                    tongue_side(&mut cv, flip, (tick / 10) % 2 == 0);
+                }
+                cap.1 = flip;
+            }
+            State::Block => {
+                sit(&mut cv);
+                let eyes = if (tick / 120) % 2 == 0 { Eyes::Closed } else { open(look) };
+                front(&mut cv, &LEGS_LOAF, false, eyes, Mouth::None);
+            }
             State::Notice => {
                 let icon = match self.notice_icon {
                     Notice::Water => &ICON_GLASS,
@@ -2379,12 +3051,18 @@ impl Pet {
             use State::*;
             let hat_ok = !matches!(
                 self.state,
-                Parachute | Notice | Sign | Climb | Ceiling | Hide | Sleep | Stalk | Scratch
+                Parachute | Notice | Sign | Climb | Ceiling | Hide | Sleep | Stalk | Scratch | Belly | Angry
             ) && !(self.state == Box && self.phase == 1);
+            let mut hat = false;
             if self.weather == Weather::Snow && hat_ok {
                 beanie(&mut cv, cap.1, cap.2);
+                hat = true;
             } else if cap.0 && hat_ok {
                 nightcap(&mut cv, cap.1, cap.2);
+                hat = true;
+            }
+            if !matches!(self.state, Climb | Ceiling | Box | Hide | Sulk) {
+                accessory(&mut cv, self.acc, hat);
             }
             if self.weather == Weather::Rain {
                 if !matches!(self.state, Climb | Ceiling | Hide | Parachute) {
@@ -2422,7 +3100,8 @@ impl Pet {
             _ if self.weather == Weather::Rain => 16,
             State::Climb | State::Ceiling => 1,
             State::Walk | State::Chase | State::Flee | State::Follow | State::Stalk => 3,
-            State::Sleep | State::Box => 1,
+            State::Sleep | State::Box | State::Belly => 1,
+            State::Boop | State::Wrestle | State::Lick | State::Fish | State::Angry => 5,
             _ => 7,
         };
         let (cx, top) = (self.cx() as i32, self.y as i32 - rows_above * s);

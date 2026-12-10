@@ -482,3 +482,8 @@ pub fn present(hwnd: HWND, dc: HDC, x: i32, y: i32, w: i32, h: i32, buf: &[u32],
     }
     *last = Some((hash, x, y));
 }
+
+/// Cửa sổ đang dùng (foreground), 0 nếu không có.
+pub fn foreground() -> isize {
+    unsafe { GetForegroundWindow() as isize }
+}

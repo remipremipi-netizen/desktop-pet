@@ -14,7 +14,9 @@ mod bubble;
 mod draw;
 mod net;
 mod pet;
+mod prey;
 mod schedule;
+mod stats;
 mod sys;
 
 use std::cell::RefCell;
@@ -33,6 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use pet::{Action, BallInfo, Event, Notice, Pet, PetInfo, State, Weather, World, PET_CLASS};
 use sys::{wide, Plat};
+use stats::Stats;
 
 const TRAY_CLASS: &str = "DesktopCatTray";
 const WM_TRAY: u32 = WM_APP + 1;
@@ -45,7 +48,6 @@ const M_JUMP: i32 = 3;
 const M_CLIMB: i32 = 4;
 const M_JUMP_WINDOW: i32 = 5;
 const M_HIDE: i32 = 6;
-const M_CHASE: i32 = 7;
 const M_FISH: i32 = 8;
 const M_SNEEZE: i32 = 11;
 const M_WAVE: i32 = 12;
@@ -56,6 +58,13 @@ const M_SCRATCH: i32 = 31;
 const M_BOX: i32 = 32;
 const M_KNOCK: i32 = 33;
 const M_LOAF: i32 = 34;
+// Thả con mồi: M_PREY + loại (0 chuột, 1 bướm, 2 ruồi).
+const M_PREY: i32 = 35;
+const M_STATS: i32 = 40;
+const M_PERCH: i32 = 41;
+const M_PREY_AUTO: i32 = 42;
+// Phụ kiện: M_ACC + chỉ số trong stats::ACCESSORIES.
+const M_ACC: i32 = 200;
 // Cho ăn: M_FEED + món (0 cá, 1 pate, 2 sữa, 3 hạt).
 const M_FEED: i32 = 20;
 const FOODS: [&str; 4] = ["Cá", "Pate", "Sữa", "Hạt"];
@@ -157,6 +166,16 @@ struct App {
     /// Ngày (yyyymmdd) đã chúc Tết / Giáng sinh.
     greeted: u32,
     seconds: u64,
+    prey: Vec<prey::Prey>,
+    next_prey: u32,
+    /// Tự thả mồi thỉnh thoảng.
+    prey_auto: bool,
+    /// Giây còn lại tới lần tự thả mồi tiếp theo.
+    prey_in: u64,
+    stats: Stats,
+    fg: isize,
+    /// Mèo nhảy lên cửa sổ đang dùng.
+    perch: bool,
 }
 
 thread_local! {
@@ -283,6 +302,9 @@ impl App {
             if let Some(b) = &mut self.ball {
                 b.set_visible(show);
             }
+            for q in &mut self.prey {
+                q.set_visible(show);
+            }
         }
     }
 
@@ -292,6 +314,48 @@ impl App {
 
     fn lead(&mut self) -> Option<&mut Pet> {
         self.pets.iter_mut().find(|p| p.parent.is_none())
+    }
+
+    /// Thả con mồi gần (x, y).
+    fn spawn_prey(&mut self, kind: u8, x: f32, y: f32) {
+        if self.prey.len() >= 3 {
+            return;
+        }
+        let k = match kind {
+            0 => prey::Kind::Mouse,
+            1 => prey::Kind::Butterfly,
+            _ => prey::Kind::Fly,
+        };
+        let id = self.next_prey;
+        self.next_prey += 1;
+        let seed = self.rand();
+        let scale = self.scale_for(false);
+        self.prey.push(prey::Prey::new(id, k, scale, x, y, seed, self.shown));
+    }
+
+    /// Cộng thống kê; báo xong nhiệm vụ / lên cấp.
+    fn add_stat(&mut self, s: stats::Stat) {
+        let msgs = self.stats.add(s);
+        for m in msgs {
+            if self.shown {
+                if let Some(p) = self.lead() {
+                    p.say(&m);
+                    p.party();
+                }
+            } else {
+                unsafe { self.balloon("Desktop Cat", &m) };
+            }
+        }
+    }
+
+    fn set_acc(&mut self, hwnd: HWND, acc: u8) {
+        let lead_id = self.pets.iter().find(|p| p.parent.is_none()).map(|p| p.id);
+        if let Some(p) = self.pets.iter_mut().find(|p| p.hwnd == hwnd) {
+            p.acc = acc;
+            if Some(p.id) == lead_id {
+                sys::set_setting("Acc", acc as u32);
+            }
+        }
     }
 
     fn set_remind(&mut self, minutes: u32) {
@@ -475,6 +539,22 @@ impl App {
         if sec % 5 == 0 {
             self.load_schedule(false);
         }
+        self.stats.new_day(now.ymd());
+        // Thỉnh thoảng có chuột / bướm / ruồi ghé chơi.
+        if self.prey_auto && self.shown && !self.fs_hidden {
+            if self.prey_in > 0 {
+                self.prey_in -= 1;
+            } else {
+                self.prey_in = 240 + self.rand() % 360;
+                if self.prey.is_empty() {
+                    let kind = (self.rand() % 3) as u8;
+                    let near = self.pets.first().map(|p| (p.cx(), p.feet()));
+                    if let Some((x, y)) = near {
+                        self.spawn_prey(kind, x, y);
+                    }
+                }
+            }
+        }
         if self.sched_on {
             let ymd = now.ymd();
             let due: Vec<schedule::Entry> = self
@@ -632,6 +712,18 @@ impl App {
         });
         let now = sys::now();
         let tet = sys::is_tet(&now);
+        let lead_id = self.pets.iter().find(|p| p.parent.is_none()).map(|p| p.id);
+        for p in &mut self.pets {
+            p.lead = Some(p.id) == lead_id;
+        }
+        let cats: Vec<(f32, f32)> = self.pets.iter().map(|p| (p.cx(), p.feet())).collect();
+        for q in &mut self.prey {
+            q.update(&cats);
+        }
+        self.prey.retain(|q| !q.gone);
+        let prey_infos: Vec<prey::PreyInfo> = self.prey.iter().map(|q| q.info()).collect();
+        let fg = if t % 10 == 1 || t % 10 == 6 { sys::foreground() } else { self.fg };
+        self.fg = fg;
         let infos = self.infos();
         let mut events = Vec::new();
         {
@@ -648,6 +740,9 @@ impl App {
                 weather: self.weather,
                 tet,
                 ball: ball_info,
+                prey: &prey_infos,
+                fg,
+                perch: self.perch,
             };
             for p in &mut self.pets {
                 if let Some(e) = p.update(&world) {
@@ -655,9 +750,18 @@ impl App {
                 }
             }
         }
+        let mut st = Vec::new();
+        for p in &mut self.pets {
+            st.append(&mut p.stat_q);
+        }
+        for s in st {
+            self.add_stat(s);
+        }
         for e in events {
             match e {
                 Event::SpawnBaby(pid) => self.add_baby(pid),
+                Event::SpawnPrey(k, x, y) => self.spawn_prey(k, x, y),
+                Event::Caught(id) => self.prey.retain(|q| q.id != id),
                 Event::KickBall(vx, vy) => {
                     if let Some(b) = &mut self.ball {
                         b.kick(vx, vy);
@@ -677,6 +781,7 @@ impl App {
     /// Tương tác giữa các con: chào nhau, đuổi bắt.
     fn social(&mut self) {
         let n = self.pets.len();
+        let mut social_stat = false;
         for i in 0..n {
             for j in i + 1..n {
                 let (lo, hi) = self.pets.split_at_mut(j);
@@ -698,18 +803,44 @@ impl App {
                     a.flee_from(b.id);
                 }
                 if level
-                    && dist < 50.0 * sf
-                    && a.is_free()
-                    && b.is_free()
-                    && a.social_cd == 0
-                    && b.social_cd == 0
+                    && dist < 60.0 * sf
+                    && a.social_ready()
+                    && b.social_ready()
                     && a.support_key() == b.support_key()
                 {
                     let (acx, bcx) = (a.cx(), b.cx());
-                    a.greet(bcx);
-                    b.greet(acx);
+                    let (aid, bid) = (a.id, b.id);
+                    // Mẹ - con: liếm lông, ngủ chung, vật nhau; hai con lớn: chào, cụng mũi, vật nhau.
+                    let family = a.parent == Some(bid) || b.parent == Some(aid);
+                    let night = self.hour >= 22 || self.hour < 6;
+                    let r = (self.rng >> 7) % 100;
+                    self.rng = self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    let nap = if night { 30 } else { 8 };
+                    if family && r < 35 {
+                        let (mom, kid, kid_cx) = if b.parent == Some(aid) { (a, b, bcx) } else { (b, a, acx) };
+                        let kid_id = kid.id;
+                        mom.start_lick(kid_id, kid_cx);
+                        kid.start_bliss(420);
+                    } else if r < 35 + nap {
+                        let n = 900 + (r as i32) * 20;
+                        a.start_nap(n);
+                        b.start_nap(n);
+                    } else if r < 65 + nap / 2 {
+                        a.start_wrestle(bid, bcx);
+                        b.start_wrestle(aid, acx);
+                    } else if family || r < 85 {
+                        a.start_boop(bid, bcx);
+                        b.start_boop(aid, acx);
+                    } else {
+                        a.greet(bcx);
+                        b.greet(acx);
+                    }
+                    social_stat = true;
                 }
             }
+        }
+        if social_stat {
+            self.add_stat(stats::Stat::Social);
         }
     }
 
@@ -928,6 +1059,42 @@ fn handle_common(cmd: i32, tray: HWND) {
         M_BALL_AWAY => {
             with_app(|a| a.ball = None);
         }
+        M_STATS => {
+            let text = with_app(|a| {
+                a.stats.new_day(sys::now().ymd());
+                a.stats.summary()
+            });
+            if let Some(text) = text {
+                let t = wide(&text);
+                let title = wide("Mèo cưng – Nhiệm vụ & thống kê");
+                unsafe {
+                    MessageBoxW(tray, t.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+                }
+            }
+        }
+        M_PERCH => {
+            with_app(|a| {
+                a.perch = !a.perch;
+                sys::set_setting("Perch", a.perch as u32);
+            });
+        }
+        M_PREY_AUTO => {
+            with_app(|a| {
+                a.prey_auto = !a.prey_auto;
+                sys::set_setting("PreyAuto", a.prey_auto as u32);
+                if !a.prey_auto {
+                    a.prey.clear();
+                }
+            });
+        }
+        c if (M_PREY..M_PREY + 3).contains(&c) => {
+            with_app(|a| {
+                let near = a.pets.first().map(|p| (p.cx(), p.feet()));
+                if let Some((x, y)) = near {
+                    a.spawn_prey((c - M_PREY) as u8, x, y);
+                }
+            });
+        }
         c if (M_COLOR_ALL..=M_COLOR_ALL + n_colors).contains(&c) => {
             with_app(|a| a.set_color_mode((c - M_COLOR_ALL) as usize));
         }
@@ -952,7 +1119,7 @@ fn handle_common(cmd: i32, tray: HWND) {
 }
 
 unsafe fn show_pet_menu(hwnd: HWND) {
-    let Some((tray, count, is_baby, can_baby, base, color, status, has_ball, on_window)) =
+    let Some((tray, count, is_baby, can_baby, base, color, status, has_ball, on_window, acc, level)) =
         with_app(|a| {
             let p = a.pets.iter().find(|p| p.hwnd == hwnd)?;
             let has_baby = a.pets.iter().any(|q| q.parent == Some(p.id));
@@ -963,9 +1130,11 @@ unsafe fn show_pet_menu(hwnd: HWND) {
                 p.parent.is_none() && !has_baby && a.pets.len() < MAX_PETS,
                 a.base_size,
                 p.color,
-                p.status_text(),
+                format!("{} · Cấp {}", p.status_text(), a.stats.level()),
                 a.ball.is_some(),
                 p.support_key() != 0,
+                p.acc,
+                a.stats.level(),
             ))
         })
         .flatten()
@@ -990,9 +1159,14 @@ unsafe fn show_pet_menu(hwnd: HWND) {
         true,
         false,
     );
-    m.item(M_CHASE, "Rình vồ chuột", true, false);
+    let mut hm = MenuBuilder::new();
+    hm.item(M_PREY, "Thả chuột cho mèo săn", true, false);
+    hm.item(M_PREY + 1, "Thả bướm", true, false);
+    hm.item(M_PREY + 2, "Thả ruồi", true, false);
+    m.submenu(hm, "Săn mồi");
+    m.item(M_FISH, "Bắt cá trong bể", true, false);
     m.sep();
-    let actions: [(i32, &str, bool); 14] = [
+    let actions: [(i32, &str, bool); 13] = [
         (M_SLEEP, "Ngủ cuộn tròn", true),
         (M_LOAF, "Nằm khoanh chân", true),
         (M_GROOM, "Liếm lông", true),
@@ -1004,13 +1178,24 @@ unsafe fn show_pet_menu(hwnd: HWND) {
         (M_CLIMB, "Leo tường", true),
         (M_HIDE, "Trốn sau taskbar", true),
         (M_PARACHUTE, "Nhảy dù", true),
-        (M_FISH, "Câu cá", true),
         (M_WAVE, "Vẫy chân chào", true),
         (M_SNEEZE, "Hắt xì", true),
     ];
     for (id, text, enabled) in actions {
         m.item(id, text, enabled, false);
     }
+    m.sep();
+    let mut am = MenuBuilder::new();
+    for (i, (name, need)) in stats::ACCESSORIES.iter().enumerate() {
+        let label = if level >= *need {
+            name.to_string()
+        } else {
+            format!("{} (mở ở cấp {})", name, need)
+        };
+        am.item(M_ACC + i as i32, &label, level >= *need, acc as usize == i);
+    }
+    m.submenu(am, "Phụ kiện");
+    m.item(M_STATS, "Nhiệm vụ && thống kê...", true, false);
     m.sep();
     m.item(M_ADD, "Thêm một con", count < MAX_PETS, false);
     if !is_baby {
@@ -1029,7 +1214,7 @@ unsafe fn show_pet_menu(hwnd: HWND) {
         M_JUMP_WINDOW => Some(Action::JumpWindow),
         M_CLIMB => Some(Action::Climb),
         M_HIDE => Some(Action::Hide),
-        M_CHASE => Some(Action::ChaseCursor),
+        c if (M_PREY..M_PREY + 3).contains(&c) => Some(Action::Hunt((c - M_PREY) as u8)),
         M_FISH => Some(Action::Fish),
         M_SNEEZE => Some(Action::Sneeze),
         M_WAVE => Some(Action::Wave),
@@ -1047,8 +1232,13 @@ unsafe fn show_pet_menu(hwnd: HWND) {
     if let Some(act) = action {
         with_app(|a| {
             let infos = a.infos();
-            if let Some(p) = a.pets.iter_mut().find(|p| p.hwnd == hwnd) {
-                p.command(act, &a.plats, &infos);
+            let ev = a
+                .pets
+                .iter_mut()
+                .find(|p| p.hwnd == hwnd)
+                .and_then(|p| p.command(act, &a.plats, &infos));
+            if let Some(Event::SpawnPrey(k, x, y)) = ev {
+                a.spawn_prey(k, x, y);
             }
         });
         return;
@@ -1068,6 +1258,9 @@ unsafe fn show_pet_menu(hwnd: HWND) {
         M_REMOVE => {
             with_app(|a| a.remove_pet(hwnd));
         }
+        c if (M_ACC..M_ACC + stats::ACCESSORIES.len() as i32).contains(&c) => {
+            with_app(|a| a.set_acc(hwnd, (c - M_ACC) as u8));
+        }
         M_BALL => {
             with_app(|a| {
                 if a.ball.is_some() {
@@ -1076,7 +1269,7 @@ unsafe fn show_pet_menu(hwnd: HWND) {
                     a.spawn_ball(Some(hwnd));
                     let infos = a.infos();
                     if let Some(p) = a.pets.iter_mut().find(|p| p.hwnd == hwnd) {
-                        p.command(Action::PlayBall, &a.plats, &infos);
+                        let _ = p.command(Action::PlayBall, &a.plats, &infos);
                     }
                 }
             });
@@ -1111,7 +1304,7 @@ unsafe fn show_tray_menu(tray: HWND) {
     }) else {
         return;
     };
-    let Some((sched_on, sched, weather_auto, weather, alerts, has_ball)) = with_app(|a| {
+    let Some((sched_on, sched, weather_auto, weather, alerts, has_ball, perch, prey_auto)) = with_app(|a| {
         a.load_schedule(false);
         (
             a.sched_on,
@@ -1120,6 +1313,8 @@ unsafe fn show_tray_menu(tray: HWND) {
             a.weather,
             a.alerts,
             a.ball.is_some(),
+            a.perch,
+            a.prey_auto,
         )
     }) else {
         return;
@@ -1194,6 +1389,14 @@ unsafe fn show_tray_menu(tray: HWND) {
     wm.item(M_CLEAR_NOW, "Trời quang", true, weather == Weather::Clear);
     m.submenu(wm, "Thời tiết");
     m.item(M_ALERTS, "Báo pin yếu / mất mạng", true, alerts);
+    m.item(M_PERCH, "Mèo ngồi lên cửa sổ đang dùng", true, perch);
+    m.item(M_PREY_AUTO, "Thỉnh thoảng có chuột/bướm ghé chơi", true, prey_auto);
+    let mut hm = MenuBuilder::new();
+    hm.item(M_PREY, "Thả chuột", true, false);
+    hm.item(M_PREY + 1, "Thả bướm", true, false);
+    hm.item(M_PREY + 2, "Thả ruồi", true, false);
+    m.submenu(hm, "Thả con mồi");
+    m.item(M_STATS, "Nhiệm vụ && thống kê...", true, false);
     if has_ball {
         m.item(M_BALL_AWAY, "Cất cuộn len", true, false);
     }
@@ -1296,6 +1499,13 @@ unsafe extern "system" fn ball_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             0
         }
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+unsafe extern "system" fn prey_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
@@ -1495,6 +1705,7 @@ fn main() {
         let pet_cls = wide(PET_CLASS);
         let tray_cls = wide(TRAY_CLASS);
         let ball_cls = wide(ball::BALL_CLASS);
+        let prey_cls = wide(prey::PREY_CLASS);
         for (cls, proc_) in [
             (
                 &pet_cls,
@@ -1502,6 +1713,7 @@ fn main() {
             ),
             (&tray_cls, tray_wndproc),
             (&ball_cls, ball_wndproc),
+            (&prey_cls, prey_wndproc),
         ] {
             let wc = WNDCLASSW {
                 style: 0,
@@ -1591,12 +1803,24 @@ fn main() {
             last_online: None,
             greeted: 0,
             seconds: 0,
+            prey: Vec::new(),
+            next_prey: 1,
+            prey_auto: sys::get_setting("PreyAuto", 1) != 0,
+            prey_in: 180,
+            stats: Stats::load(),
+            perch: sys::get_setting("Perch", 1) != 0,
+            fg: 0,
         };
         app.load_schedule(true);
         app.add_pet();
+        let lv = app.stats.level();
         if let Some(p) = app.pets.first_mut() {
             p.hunger = (sys::get_setting("Hunger", 30) as f32).clamp(0.0, 100.0);
             p.joy = (sys::get_setting("Joy", 70) as f32).clamp(0.0, 100.0);
+            let acc = sys::get_setting("Acc", 0) as usize;
+            if acc < stats::ACCESSORIES.len() && lv >= stats::ACCESSORIES[acc].1 {
+                p.acc = acc as u8;
+            }
         }
         app.tray_icon(NIM_ADD);
         APP.with(|c| *c.borrow_mut() = Some(app));

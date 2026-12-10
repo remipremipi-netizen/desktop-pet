@@ -17,7 +17,6 @@ pub const RED: u32 = 0xFFC9_503A;
 pub const CREAM: u32 = 0xFFF3_E7D3;
 pub const WHITE: u32 = 0xFFF5_F5F5;
 pub const ROPE: u32 = 0xFF9A_9A9A;
-pub const LINE: u32 = 0xFFDD_DDDD;
 pub const GRAY: u32 = 0xFF8C_8C96;
 pub const YELLOW: u32 = 0xFFFF_D34D;
 pub const BROWN: u32 = 0xFF8B_5A2B;
@@ -226,6 +225,13 @@ pub fn fur(coat: &Coat, part: u8, c: i32, r: i32, view: View) -> Option<u32> {
             }
             _ => base,
         },
+        // Lông sau gáy (nhìn từ phía sau): không có mặt nạ / yếm trắng.
+        b'B' => match coat.pattern {
+            Tabby if stripe(c, r, view) => coat.mark,
+            Calico => calico(c, r, view),
+            Tuxedo => base,
+            _ => base,
+        },
         b'O' => match coat.pattern {
             Tabby if stripe(c, r, view) => coat.mark,
             Calico => calico(c, r, view),
@@ -255,7 +261,7 @@ fn stripe(c: i32, r: i32, view: View) -> bool {
         ),
         View::Side => {
             ((3..=5).contains(&r) && matches!(c, 2 | 4 | 6) && !(r == 5 && c == 6))
-                || matches!((c, r), (9, 2) | (8, 3) | (1, 5))
+                || matches!((c, r), (9, 0) | (10, 0) | (8, 1) | (1, 5))
         }
         View::Curl => (r >= 5 && r <= 7 && (c == 3 || c == 6)) || matches!((c, r), (9, 4) | (10, 4)),
     }
@@ -276,7 +282,7 @@ fn calico(c: i32, r: i32, view: View) -> u32 {
             }
         }
         View::Side => {
-            if r <= 3 && c >= 8 {
+            if r <= 2 && c >= 8 {
                 CALICO_ORANGE
             } else if (2..=5).contains(&c) && r <= 6 {
                 CALICO_BLACK
@@ -301,7 +307,7 @@ fn calico(c: i32, r: i32, view: View) -> u32 {
 fn point_face(c: i32, r: i32, view: View) -> bool {
     match view {
         View::Front => (r == 2 && (5..=8).contains(&c)) || (r == 3 && (4..=9).contains(&c)),
-        View::Side => c >= 11 && (3..=5).contains(&r),
+        View::Side => c >= 11 && (0..=3).contains(&r),
         View::Curl => c >= 8 && c <= 11 && r >= 6,
     }
 }
@@ -309,7 +315,7 @@ fn point_face(c: i32, r: i32, view: View) -> bool {
 fn tux_white(c: i32, r: i32, view: View) -> bool {
     match view {
         View::Front => r >= 3 && (4..=9).contains(&c),
-        View::Side => (c >= 9 && r >= 6) || (c >= 12 && r >= 4),
+        View::Side => (c >= 10 && r >= 5) || (c >= 11 && r >= 3),
         View::Curl => c >= 8 && r >= 7,
     }
 }
@@ -342,18 +348,22 @@ pub const LEGS_B: [&str; 2] = ["..OOOMMMMOOO..", "..PP......PP.."];
 pub const LEGS_LOAF: [&str; 2] = [".OOOOMMMMOOOO.", ".ODDPPDDPPDDO."];
 
 /// Nhìn nghiêng, quay sang phải.
-pub const SIDE: [&str; 8] = [
-    ".........A..A.",
-    "........AEAAEA",
-    "........OOOOO.",
-    "...OOOOOOOOOOO",
-    "..OOOOOOOOOOON",
-    ".OOOOOOOOOOMM.",
-    ".OOOOOOOOOMM..",
-    "..DDDDDDDDD...",
+pub const SIDE: [&str; 10] = [
+    "........A...A..",
+    "........AA.AEA.",
+    "........OOOOOO.",
+    ".......OOOOOOOO",
+    ".......OOOOOOON",
+    "..OOOOOOOOOOMMM",
+    ".OOOOOOOOOOMMM.",
+    ".OOOOOOOOOOOM..",
+    ".OOOOOOOOOOO...",
+    "..DDDDDDDDDD...",
 ];
+/// Hàng đầu tiên của `SIDE` (tai).
+pub const SIDE_TOP: i32 = -2;
 /// Cột trái của mắt (2 ô) khi nhìn nghiêng.
-pub const SIDE_EYE_COL: i32 = 10;
+pub const SIDE_EYE_COL: i32 = 11;
 
 /// Một chu kỳ bước 8 nhịp: (lệch bàn chân, nhấc chân?) theo nhịp.
 const GAIT: [(i32, bool); 8] = [
@@ -521,6 +531,8 @@ pub struct Canvas<'a> {
     pub head_top: i32,
     /// Tư thế đầu vừa vẽ: (nhìn nghiêng?, lật?, lệch hàng) để đội mũ đúng chỗ.
     pub head: (bool, bool, i32),
+    /// Tư thế vừa vẽ có đầu nhìn thẳng/nghiêng chuẩn (để đeo phụ kiện).
+    pub has_head: bool,
     /// Các ô lông mèo đã vẽ (toạ độ pixel góc trên-trái -> màu), để kẻ viền.
     pub cat: std::collections::HashMap<(i32, i32), u32>,
 }
@@ -544,6 +556,7 @@ impl<'a> Canvas<'a> {
             tick: 0,
             head_top: 0,
             head: (false, false, 0),
+            has_head: false,
             cat: std::collections::HashMap::new(),
         }
     }
@@ -644,10 +657,6 @@ impl<'a> Canvas<'a> {
         (self.ox + cx * self.s, self.oy + cy * self.s)
     }
 
-    pub fn center(&self, c: i32, r: i32, flip: bool) -> (i32, i32) {
-        let (x, y) = self.map(c, r, flip);
-        (x + self.s / 2, y + self.s / 2)
-    }
 
     pub fn bcell(&mut self, c: i32, r: i32, color: u32, flip: bool) {
         let (x, y) = self.map(c, r, flip);
@@ -726,14 +735,14 @@ pub fn tail_sit(cv: &mut Canvas, tick: u64, flip: bool) {
 pub fn tail_side(cv: &mut Canvas, tick: u64, flip: bool, low: bool) {
     // Đuôi đung đưa êm theo 4 tư thế qua lại (0 1 2 3 2 1 ...).
     const POSES: [[(i32, i32); 6]; 4] = [
-        [(1, 4), (0, 3), (0, 2), (0, 1), (0, 0), (1, -1)],
-        [(1, 4), (0, 3), (-1, 2), (-1, 1), (-1, 0), (0, -1)],
-        [(1, 4), (0, 4), (-1, 3), (-2, 2), (-2, 1), (-2, 0)],
-        [(1, 4), (0, 4), (-1, 4), (-2, 3), (-3, 2), (-3, 1)],
+        [(0, 4), (-1, 3), (-1, 2), (-1, 1), (-1, 0), (0, -1)],
+        [(0, 4), (-1, 3), (-2, 2), (-2, 1), (-2, 0), (-1, -1)],
+        [(0, 4), (-1, 4), (-2, 3), (-3, 2), (-3, 1), (-3, 0)],
+        [(0, 4), (-1, 4), (-2, 4), (-3, 3), (-4, 2), (-4, 1)],
     ];
     let cells: [(i32, i32); 6] = if low {
         let sway = (tick / 10) % 4;
-        [(1, 4), (0, 4), (-1, 4), (-2, 4), (-3, if sway == 1 { 3 } else { 4 }), (-4, if sway == 1 { 2 } else if sway == 3 { 4 } else { 3 })]
+        [(0, 4), (-1, 4), (-2, 4), (-3, 4), (-4, if sway == 1 { 3 } else { 4 }), (-5, if sway == 1 { 2 } else if sway == 3 { 4 } else { 3 })]
     } else {
         let k = ((tick / 12) % 6) as usize;
         POSES[[0, 1, 2, 3, 2, 1][k]]
@@ -801,6 +810,7 @@ pub fn front(cv: &mut Canvas, legs: &[&str], squash: bool, eyes: Eyes, mouth: Mo
     let dy = squash as i32;
     cv.head_top = -1;
     cv.head = (false, false, dy);
+    cv.has_head = true;
     cv.cat_sprite(&BODY, BODY_TOP + dy, false, View::Front);
     if squash {
         cv.cat_sprite(&legs[1..], 9, false, View::Front);
@@ -898,10 +908,11 @@ fn toe_beans(cv: &mut Canvas, r: i32, cols: &[i32], flip: bool) {
 pub fn side_cat(cv: &mut Canvas, frame: usize, flip: bool, eye_open: bool, tick: u64, low: bool) {
     let dy = low as i32;
     cv.head = (true, flip, dy);
+    cv.has_head = true;
     let oy = cv.oy;
     cv.oy += dy * cv.s;
     tail_side(cv, tick, flip, low);
-    cv.cat_sprite(&SIDE, 0, flip, View::Side);
+    cv.cat_sprite(&SIDE, SIDE_TOP, flip, View::Side);
     cv.oy = oy;
     let seams = side_legs(cv, frame, flip, if low { 9 } else { 8 }, low);
     cv.outline();
@@ -919,17 +930,47 @@ pub fn side_cat(cv: &mut Canvas, frame: usize, flip: bool, eye_open: bool, tick:
     cv.oy = oy;
 }
 
-/// Mắt, má hồng của mặt nhìn nghiêng.
+/// Toạ độ màn hình của điểm (`fx`,`fy` px) trong ô (c, r), tính cả lật ngang (rộng `w` px).
+fn spx(cv: &Canvas, c: i32, r: i32, fx: i32, fy: i32, w: i32, flip: bool) -> (i32, i32) {
+    let (x, y) = cv.map(c, r, flip);
+    if flip {
+        (x + cv.s - fx - w, y + fy)
+    } else {
+        (x + fx, y + fy)
+    }
+}
+
+/// Mặt nhìn nghiêng: mắt to, má hồng, miệng, râu.
 fn side_face(cv: &mut Canvas, flip: bool, eye_open: bool) {
     let s = cv.s;
+    let line = if cv.dark { 0xFFC8_C0C8 } else { 0xFF3A_2830 };
     if eye_open {
-        big_eye_f(cv, SIDE_EYE_COL, 2, if flip { -1 } else { 1 }, flip);
+        big_eye_f(cv, SIDE_EYE_COL, 0, if flip { -1 } else { 1 }, flip);
     } else {
-        let line = if cv.dark { 0xFFC8_C0C8 } else { 0xFF3A_2830 };
+        // Mắt nhắm cong "‿".
         let t = (s / 3).max(1);
-        let (x, y) = cv.map(SIDE_EYE_COL, 3, false);
-        let x = if flip { cv.map(SIDE_EYE_COL + 1, 3, true).0 } else { x };
-        cv.line((x, y + s / 2), (x + 2 * s - t, y + s / 2), line, t);
+        let a = spx(cv, SIDE_EYE_COL, 1, 0, s / 4, 0, flip);
+        let m = spx(cv, SIDE_EYE_COL, 1, s, s * 3 / 4, 0, flip);
+        let b = spx(cv, SIDE_EYE_COL + 1, 1, s - t, s / 4, 0, flip);
+        cv.line(a, m, line, t);
+        cv.line(m, b, line, t);
+    }
+    // Má hồng sau mắt.
+    let (bx, by) = spx(cv, 10, 2, s / 6, s / 4, s * 2 / 3, flip);
+    cv.rect(bx, by, s * 2 / 3, s / 2, with_alpha(EAR_PINK, 0.85));
+    // Miệng dưới mũi: nét dọc + móc nhỏ.
+    let t = (s / 4).max(1);
+    let mouth = if cv.dark { 0xFFC8_C0C8 } else { OUTLINE };
+    let (mx, my) = spx(cv, 14, 3, s / 3, 0, t, flip);
+    cv.rect(mx, my, t, s / 2, mouth);
+    let (hx, hy) = spx(cv, 13, 3, s / 2, s / 2, s / 2 + t, flip);
+    cv.rect(hx, hy, s / 2 + t, t, mouth);
+    // Râu chĩa ra trước.
+    let wc = if cv.dark { 0xFFC8_C8CC } else { 0xFF7A_7070 };
+    let a = spx(cv, 14, 2, s / 2, s * 3 / 4, 0, flip);
+    for (dc, dy) in [(2, -s / 3), (2, s / 2)] {
+        let b = spx(cv, 14 + dc, 2, 0, s * 3 / 4 + dy, 0, flip);
+        cv.line(a, b, wc, t);
     }
 }
 
@@ -942,8 +983,9 @@ pub fn side(cv: &mut Canvas, frame: usize, flip: bool, eye_open: bool) {
 pub fn side_body(cv: &mut Canvas, flip: bool, eye_open: bool) {
     let tick = cv.tick;
     cv.head = (true, flip, 0);
+    cv.has_head = true;
     tail_side(cv, tick, flip, false);
-    cv.cat_sprite(&SIDE, 0, flip, View::Side);
+    cv.cat_sprite(&SIDE, SIDE_TOP, flip, View::Side);
     cv.cat_sprite(&["..OO..........", "..PP.........."], 8, flip, View::Side);
     cv.cat_sprite(&["....DD........", "....PP........"], 8, flip, View::Side);
     cv.outline();
@@ -1052,6 +1094,42 @@ pub fn arm(cv: &mut Canvas, left: bool, up: bool) {
     paw2(cv, pc, pr, flip);
 }
 
+/// Vẫy chào: cánh tay giơ cao cố định, bàn chân lắc qua lại êm (4 nhịp 0-1-2-1).
+/// `left` = false: tay bên trái màn hình (bên phải là đuôi).
+pub fn wave_arm(cv: &mut Canvas, left: bool, tick: u64) {
+    let flip = !left;
+    let fur_col = cv.fur(b'O', 10, 6, View::Front).unwrap_or(cv.body);
+    let paw = cv.fur(b'P', 0, 0, View::Front).unwrap_or(cv.body);
+    // Cẳng tay: vai -> khuỷu -> cổ tay.
+    let step = [0, 1, 2, 1][((tick / 9) % 4) as usize];
+    let mut cells: Vec<(i32, i32, u32)> = vec![(11, 6, fur_col), (12, 5, fur_col), (13, 4, fur_col), (14, 3, fur_col)];
+    // Bàn chân 2x2 nghiêng theo nhịp.
+    let (pc, pr) = match step {
+        0 => (13, 1),
+        1 => (14, 1),
+        _ => (15, 2),
+    };
+    if step == 2 {
+        cells.push((15, 3, fur_col));
+    }
+    for (dc, dr) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let c = (pc + dc, pr + dr);
+        cells.retain(|x| (x.0, x.1) != c);
+        cells.push((c.0, c.1, paw));
+    }
+    deco(cv, &cells, flip, &[(10, 6), (10, 5), (11, 5), (10, 7), (11, 7)], false, false);
+    paw2(cv, pc, pr, flip);
+    // Vệt chuyển động nhỏ bên ngoài bàn chân.
+    if step != 1 {
+        let s = cv.s;
+        let t = (s / 4).max(1);
+        let col = with_alpha(0xFFFF_FFFF, 0.7);
+        let side = if step == 0 { pc - 1 } else { pc + 2 };
+        let (x, y) = spx(cv, side, pr, s / 3, s / 4, t, flip);
+        cv.rect(x, y, t, s * 3 / 2, col);
+    }
+}
+
 /// Liếm chân: bàn chân giơ lên trước miệng, lưỡi hồng thè ra.
 pub fn groom(cv: &mut Canvas, tick: u64) {
     front(cv, &LEGS_A, false, Eyes::Closed, Mouth::None);
@@ -1084,8 +1162,8 @@ fn hat_cells(cv: &Canvas, dy: i32, brim: u32, dome: u32, ball: u32, floppy: bool
     let shade = darken(dome);
     let mut v = Vec::new();
     if side {
-        // Đầu nghiêng: cột 7..13, tai ở hàng 0-1.
-        let h = 1 + hdy + dy;
+        // Đầu nghiêng: cột 7..14, tai ở hàng -2..-1.
+        let h = -1 + hdy + dy;
         for c in 8..=13 {
             v.push((c, h, brim));
         }
@@ -1271,16 +1349,6 @@ pub fn parachute(cv: &mut Canvas) {
     }
 }
 
-pub fn rod(cv: &mut Canvas, flip: bool, bob: i32) {
-    for (c, r) in [(13, 4), (14, 3), (15, 2), (16, 1), (17, 0), (18, -1)] {
-        cv.bcell(c, r, BROWN, flip);
-    }
-    let tip = cv.center(18, -1, flip);
-    let end = cv.center(18, 13 + bob, flip);
-    cv.line(tip, end, LINE, 1);
-    cv.bcell(18, 13 + bob, RED, flip);
-    cv.bcell(18, 14 + bob, WHITE, flip);
-}
 
 /// Tờ giấy (file) đang bị ăn, co dần lại.
 pub fn paper(cv: &mut Canvas, size: i32) {
@@ -1374,7 +1442,7 @@ pub fn notice_scene(cv: &mut Canvas, icon: &[&str; 5], tick: u64, blink: bool) {
     }
     front(cv, &LEGS_A, false, eyes, mouth);
     arm(cv, true, true);
-    arm(cv, false, (tick / 10) % 2 == 0);
+    wave_arm(cv, false, tick);
     notice_sign(cv, icon);
     if hop {
         cv.oy += cv.s;
@@ -1432,7 +1500,7 @@ pub fn food(cv: &mut Canvas, kind: u8, left: i32) {
 /// Ô nhỏ che trên đầu khi trời mưa.
 pub fn small_umbrella(cv: &mut Canvas, flip: bool) {
     // Tay cầm dừng ngay trên đỉnh tai.
-    let ht = cv.head_top.min(0) - if cv.head_top < 0 { 3 } else { 0 };
+    let ht = if cv.head.0 { -2 + cv.head.2 } else { cv.head_top.min(0) - if cv.head_top < 0 { 3 } else { 0 } };
     let half: i32 = 9;
     for r in 0..4 {
         for dx in -half..=half {
@@ -1459,18 +1527,14 @@ pub fn beanie(cv: &mut Canvas, _flip: bool, dy: i32) {
     let (side, flip, hdy) = cv.head;
     // Khăn quàng quanh cổ (vẽ trước để mũ không bị đè).
     let dark = darken(RED);
-    let wave = ((cv.tick / 20) % 2) as i32;
-    let scarf: Vec<(i32, i32, u32)> = if side {
-        let r = 4 + hdy + dy;
-        vec![(8, r, RED), (8, r + 1, dark), (8, r + 2, RED), (7, r, dark), (6, r + wave, RED)]
-    } else {
-        let r = 5 + hdy + dy;
-        let mut v: Vec<(i32, i32, u32)> = (3..=10).map(|c| (c, r, if c % 2 == 0 { RED } else { dark })).collect();
-        v.push((4, r + 1, RED));
-        v.push((4, r + 2, dark));
-        v
-    };
-    deco(cv, &scarf, flip, &[], !side, false);
+    let r = 5 + hdy + dy;
+    let mut scarf: Vec<(i32, i32, u32)> = (3..=10).map(|c| (c, r, if c % 2 == 0 { RED } else { dark })).collect();
+    scarf.push((4, r + 1, RED));
+    scarf.push((4, r + 2, dark));
+    // Nhìn nghiêng: chỉ đội mũ (khăn trông như miếng vá trên lưng nên bỏ).
+    if !side {
+        deco(cv, &scarf, flip, &[], true, false);
+    }
     let (cells, flip) = hat_cells(cv, dy, WHITE, RED, WHITE, false);
     deco(cv, &cells, flip, &[], false, true);
 }
@@ -1494,6 +1558,402 @@ pub fn rain_cloud(cv: &mut Canvas, tick: u64) {
                 };
                 cv.cell(BODY_X + c as i32 + drift, r as i32, col);
             }
+        }
+    }
+}
+
+
+// ---------- Săn mồi, bắt cá, cảm xúc, phụ kiện ----------
+
+const WATER: u32 = 0xFF4A_90D8;
+const GLASS: u32 = 0xFFD8_ECFA;
+const GOLD: u32 = 0xFFF2_C232;
+const GOLD_DARK: u32 = 0xFFB0_8418;
+const BOW_PINK: u32 = 0xFFFF_7AA8;
+pub const MOUSE_GRAY: u32 = 0xFF9A_98A4;
+
+/// Bể cá tròn bên cạnh mèo (phía trước mặt), cá nhỏ bơi qua lại.
+/// `fish` = có còn cá không; `ripple` = mặt nước gợn (vừa khều).
+pub fn fish_bowl(cv: &mut Canvas, flip: bool, tick: u64, fish: bool, ripple: bool) {
+    let glass = with_alpha(GLASS, 0.85);
+    let water = with_alpha(WATER, 0.75);
+    let water_hi = with_alpha(0xFF8C_C4F0, 0.85);
+    // Thân bể: hàng 3 (miệng) .. 9 (đáy), cột 15..22.
+    let rows: [(i32, i32, i32); 7] = [(3, 16, 21), (4, 15, 22), (5, 15, 22), (6, 15, 22), (7, 15, 22), (8, 16, 21), (9, 17, 20)];
+    for (r, l, rr) in rows {
+        for c in l..=rr {
+            let edge = c == l || c == rr || r == 9 || r == 3;
+            let col = if edge {
+                glass
+            } else if r == 4 {
+                if ripple && (c + (tick / 4) as i32) % 2 == 0 { water_hi } else { with_alpha(0xFFEFF8FF, 0.25) }
+            } else if r == 5 {
+                water_hi
+            } else {
+                water
+            };
+            cv.bcell(c, r, col, flip);
+        }
+    }
+    // Viền đen mảnh quanh bể.
+    let s = cv.s;
+    let t = (s / 3).max(1);
+    for (r, l, rr) in rows {
+        let (x0, y) = cv.map(if flip { rr } else { l }, r, flip);
+        let (x1, _) = cv.map(if flip { l } else { rr }, r, flip);
+        cv.rect(x0 - t, y, t, s, OUTLINE);
+        cv.rect(x1 + s, y, t, s, OUTLINE);
+    }
+    let (bx, by) = cv.map(if flip { 20 } else { 17 }, 9, flip);
+    cv.rect(bx, by + s, 4 * s, t, OUTLINE);
+    // Sỏi đáy.
+    for (c, col) in [(17, 0xFFE0_B070), (18, 0xFF9A_C870), (19, 0xFFE0_8070), (20, 0xFFE0_B070)] {
+        cv.bcell(c, 8, col, flip);
+    }
+    // Ánh sáng trên kính.
+    cv.bcell(16, 5, with_alpha(0xFFFF_FFFF, 0.8), flip);
+    cv.bcell(16, 6, with_alpha(0xFFFF_FFFF, 0.5), flip);
+    if fish {
+        // Cá vàng bơi qua lại.
+        let k = ((tick / 6) % 10) as i32;
+        let pos = if k < 5 { k } else { 9 - k };
+        let right = k < 5;
+        let fx = 16 + pos;
+        let fr = 6 + ((tick / 20) % 2) as i32;
+        let orange = 0xFFFF_8A2A;
+        cv.bcell(fx, fr, orange, flip);
+        cv.bcell(fx + 1, fr, orange, flip);
+        let tail = if right { fx - 1 } else { fx + 2 };
+        if (16..=21).contains(&tail) {
+            cv.bcell(tail, fr, 0xFFFF_C060, flip);
+        }
+        let eye = if right { fx + 1 } else { fx };
+        let (ex, ey) = cv.map(eye, fr, flip);
+        cv.block(ex + s / 3, ey + s / 4, (s / 3).max(1), EYE);
+    }
+}
+
+/// Mèo nhìn nghiêng đứng cạnh bể, chân trước khều vào nước (`dip`) hoặc giơ sẵn.
+pub fn paw_dip(cv: &mut Canvas, flip: bool, dip: bool) {
+    let fur_col = cv.fur(b'O', 12, 5, View::Side).unwrap_or(cv.body);
+    let paw = cv.fur(b'P', 0, 0, View::Side).unwrap_or(cv.body);
+    let cells: Vec<(i32, i32, u32)> = if dip {
+        vec![(12, 5, fur_col), (13, 4, fur_col), (14, 3, fur_col), (15, 3, fur_col), (16, 4, paw), (17, 4, paw)]
+    } else {
+        vec![(12, 5, fur_col), (13, 4, fur_col), (14, 3, fur_col), (14, 2, paw), (15, 2, paw)]
+    };
+    deco(cv, &cells, flip, &[(11, 5), (12, 4), (13, 3), (11, 4), (12, 6)], false, false);
+}
+
+/// Con mồi (vẽ trong cửa sổ riêng của nó, gốc toạ độ = góc trên-trái).
+/// kind: 0 chuột, 1 bướm, 2 ruồi. `flip` = quay trái. `frame` = nhịp chạy / vỗ cánh.
+pub fn prey(cv: &mut Canvas, kind: u8, flip: bool, frame: u32, wing: u32) {
+    cv.ox = 0;
+    cv.oy = 0;
+    match kind {
+        0 => {
+            // Chuột xám nhìn nghiêng (quay phải), lưới 14 cột.
+            const MOUSE: [&str; 5] = [
+                "........GG....",
+                ".......GEGG...",
+                ".....GGGGGKG..",
+                "....GGGGGGGGN.",
+                "....GGGGGLL...",
+            ];
+            let tail_y = if frame % 2 == 0 { 3 } else { 2 };
+            for (i, (c, r)) in [(3, 4), (2, 4), (1, tail_y), (0, tail_y - 1)].iter().enumerate() {
+                let col = if i == 0 { 0xFFD8_8A9A } else { 0xFFE8_A0B0 };
+                cv.cat_cell(*c, *r + 1, col, flip);
+            }
+            for (r, row) in MOUSE.iter().enumerate() {
+                for (c, ch) in row.bytes().enumerate() {
+                    let col = match ch {
+                        b'G' => MOUSE_GRAY,
+                        b'E' => EAR_PINK,
+                        b'K' => EYE,
+                        b'N' => NOSE,
+                        b'L' => 0xFFD8_D6E0,
+                        _ => continue,
+                    };
+                    cv.cat_cell(c as i32, r as i32 + 1, col, flip);
+                }
+            }
+            let feet: [i32; 4] = if frame % 2 == 0 { [5, 7, 9, 11] } else { [4, 6, 10, 12] };
+            for c in feet {
+                cv.cat_cell(c, 6, 0xFFE8_A0B0, flip);
+            }
+            cv.outline();
+            // Mắt long lanh + râu.
+            let s = cv.s;
+            let (ex, ey) = cv.map(10, 3, flip);
+            cv.block(ex + if flip { s / 2 } else { 0 }, ey, (s / 2).max(1), WHITE);
+            let (nx, ny) = cv.map(12, 4, flip);
+            let wc = 0xFF5A_5A60;
+            let d = if flip { -1 } else { 1 };
+            let t = (s / 4).max(1);
+            cv.line((nx + s / 2, ny + s / 2), (nx + s / 2 + d * 2 * s, ny), wc, t);
+            cv.line((nx + s / 2, ny + s / 2), (nx + s / 2 + d * 2 * s, ny + s), wc, t);
+        }
+        1 => {
+            // Bướm nhìn thẳng, vỗ cánh.
+            let palette = [(0xFFFF_9AC8, 0xFFFF_E0F0), (0xFFFF_D34D, 0xFFFF_F0A0), (0xFF7F_B8FF, 0xFFD0_E8FF)];
+            let (wcol, spot) = palette[(frame % 3) as usize];
+            let open = wing % 2 == 0;
+            let rows: &[&str] = if open {
+                &["..K...K..", "OO.K.K.OO", "OYOOKOOYO", "OOOOKOOOO", ".OOOKOOO.", ".OO.K.OO.", "..O...O.."]
+            } else {
+                &["..K...K..", "...K.K...", "..OOKOO..", "..OYKYO..", "..OOKOO..", "...OKO...", "........."]
+            };
+            for (r, row) in rows.iter().enumerate() {
+                for (c, ch) in row.bytes().enumerate() {
+                    let col = match ch {
+                        b'O' => wcol,
+                        b'Y' => spot,
+                        b'K' => 0xFF3A_2E3A,
+                        _ => continue,
+                    };
+                    cv.cat_cell(c as i32 + 1, r as i32 + 1, col, false);
+                }
+            }
+            cv.outline();
+        }
+        _ => {
+            // Ruồi nhỏ, cánh mờ vù vù.
+            let up = wing % 2 == 0;
+            let w = with_alpha(0xFFE8_F0FF, 0.8);
+            let body = 0xFF30_3038;
+            for (c, r, col) in [(2, 3, body), (3, 3, body), (4, 3, body), (3, 4, body), (5, 3, 0xFFB0_2020)] {
+                cv.cat_cell(c, r, col, flip);
+            }
+            cv.outline();
+            let wr = if up { 1 } else { 2 };
+            for (c, r) in [(2, wr), (3, wr), (3, wr + 1)] {
+                cv.bcell(c, r, w, flip);
+            }
+        }
+    }
+}
+
+/// Mèo nằm ngửa phơi bụng, bốn chân khều khều trên không.
+pub fn belly_up(cv: &mut Canvas, tick: u64) {
+    let s = cv.s;
+    let xf = cv.xf;
+    cv.xf = Xf::Ceiling;
+    cv.oy -= 2 * s;
+    cv.has_head = false;
+    tail_side(cv, tick / 2, false, false);
+    cv.cat_sprite(&SIDE, SIDE_TOP, false, View::Side);
+    let frame = 1 + ((tick / 10) % 8) as usize;
+    side_legs(cv, frame, false, 8, false);
+    // Bụng trắng mềm lộ ra.
+    let light = COATS[cv.coat].light;
+    for c in 4..=9 {
+        cv.cat_cell(c, 7, light, false);
+    }
+    cv.outline();
+    side_face(cv, false, false);
+    cv.oy += 2 * s;
+    cv.xf = xf;
+}
+
+/// Mèo xù lông, cong lưng, đuôi dựng: đang giận ("Khè!").
+pub fn arch_angry(cv: &mut Canvas, flip: bool, tick: u64) {
+    cv.head = (true, flip, 0);
+    cv.has_head = false;
+    let tail = cv.fur(b'T', 2, 0, View::Side).unwrap_or(cv.body);
+    // Đuôi xù dựng thẳng.
+    for r in -3..=4 {
+        cv.cat_cell(0, r, tail, flip);
+        cv.cat_cell(1, r, tail, flip);
+    }
+    cv.cat_cell(-1, -2 + ((tick / 4) % 2) as i32, tail, flip);
+    // Thân (bỏ tai dựng: tai cụp ra sau).
+    cv.cat_sprite(&SIDE[2..], SIDE_TOP + 2, flip, View::Side);
+    let ear = cv.fur(b'A', 9, -1, View::Side).unwrap_or(cv.body);
+    for c in [7, 8, 11, 12] {
+        cv.cat_cell(c, -1, ear, flip);
+    }
+    // Lưng cong vồng lên + lông dựng tua tủa.
+    let fur = cv.fur(b'O', 4, 2, View::Side).unwrap_or(cv.body);
+    for (r, l, rr) in [(2, 1, 7), (1, 2, 6), (0, 3, 5)] {
+        for c in l..=rr {
+            cv.cat_cell(c, r, fur, flip);
+        }
+    }
+    let spike = ((tick / 3) % 2) as i32;
+    for (c, r) in [(2, 0), (4, -1), (6, 0 + spike), (1, 1)] {
+        cv.cat_cell(c, r, fur, flip);
+    }
+    // Đuôi xù to thêm một cột.
+    for r in -2..=3 {
+        cv.cat_cell(-1, r, tail, flip);
+    }
+    side_legs(cv, 0, flip, 8, false);
+    cv.outline();
+    let s = cv.s;
+    // Mắt trợn + lông mày giận.
+    big_eye_f(cv, SIDE_EYE_COL, 0, if flip { -1 } else { 1 }, flip);
+    let t = (s / 3).max(1);
+    let a = spx(cv, 11, 0, 0, -s / 3, 0, flip);
+    let b = spx(cv, 12, 0, s, 0, 0, flip);
+    cv.line(a, b, OUTLINE, t);
+    // Miệng há "khè" với răng nanh.
+    let (mx, my) = spx(cv, 13, 3, s / 4, 0, s + s / 2, flip);
+    cv.rect(mx, my, s + s / 2, s, 0xFF8A_2A3A);
+    let (fx, fy) = spx(cv, 13, 3, s / 3, 0, (s / 3).max(1), flip);
+    cv.rect(fx, fy, (s / 3).max(1), s / 2, WHITE);
+}
+
+/// Mèo quay lưng ngồi dỗi (nhìn từ phía sau), đuôi quất qua lại.
+pub fn back_view(cv: &mut Canvas, tick: u64) {
+    cv.has_head = false;
+    let rows: Vec<String> = BODY
+        .iter()
+        .map(|r| r.replace('E', "A").replace('M', "O").replace('O', "B"))
+        .collect();
+    let refs: Vec<&str> = rows.iter().map(|r| r.as_str()).collect();
+    cv.cat_sprite(&refs, BODY_TOP, false, View::Front);
+    cv.cat_sprite(&[".OOOOOOOOOOOO.", ".OOOOOOOOOOOO."], 8, false, View::Front);
+    // Đuôi quét trên sàn, ngọn đuôi quất.
+    let tail = cv.fur(b'T', 2, 0, View::Front).unwrap_or(cv.body);
+    let tip = cv.fur(b'T', 6, 0, View::Front).unwrap_or(tail);
+    let flick = ((tick / 15) % 2) as i32;
+    for c in 7..=12 {
+        cv.cat_cell(c, 9, tail, false);
+    }
+    cv.cat_cell(13, 9 - flick, tail, false);
+    cv.cat_cell(14, 8 - flick, tip, false);
+    cv.outline();
+    // Ký hiệu giận dỗi đỏ.
+    let s = cv.s;
+    let t = (s / 3).max(1);
+    let (x, y) = cv.map(13, -3, false);
+    let red = 0xFFE8_3A3A;
+    for (dx, dy) in [(0, 0), (s, 0), (0, s), (s, s)] {
+        let (cx, cy) = (x + dx, y + dy);
+        cv.rect(cx, cy + s / 2 - t / 2, s * 2 / 3, t, red);
+        cv.rect(cx + s / 3 - t / 2, cy + s / 6, t, s * 2 / 3, red);
+    }
+}
+
+/// Lưỡi hồng thè ra liếm (mèo nhìn nghiêng, ví dụ liếm lông mèo con).
+pub fn tongue_side(cv: &mut Canvas, flip: bool, out: bool) {
+    let s = cv.s;
+    let (x, y) = spx(cv, 14, 3, s / 2, s / 3, s, flip);
+    if out {
+        cv.rect(x - 1, y - 1, s + 2, s + 2, OUTLINE);
+        cv.rect(x, y, s, s, 0xFFFF_7F9A);
+        cv.rect(x + s / 2 - 1, y, (s / 4).max(1), s * 2 / 3, 0xFFD0_5070);
+    }
+}
+
+/// Chuột đồ chơi nằm cạnh chân (khoe chiến lợi phẩm).
+pub fn trophy_mouse(cv: &mut Canvas) {
+    let cells = [
+        (-4, 9, MOUSE_GRAY),
+        (-3, 9, MOUSE_GRAY),
+        (-2, 9, MOUSE_GRAY),
+        (-3, 8, MOUSE_GRAY),
+        (-2, 8, EAR_PINK),
+        (-1, 9, NOSE),
+        (-5, 9, 0xFFE8_A0B0),
+        (-6, 8, 0xFFE8_A0B0),
+    ];
+    deco(cv, &cells, false, &[], false, false);
+    let s = cv.s;
+    // Mắt "x_x".
+    let (x, y) = cv.map(-2, 9, false);
+    let t = (s / 4).max(1);
+    cv.line((x, y), (x + s / 2, y + s / 2), EYE, t);
+    cv.line((x + s / 2, y), (x, y + s / 2), EYE, t);
+}
+
+/// Phụ kiện: 1 vòng cổ, 2 chuông, 3 nơ, 4 kính râm, 5 vương miện. `hat` = đang đội mũ (bỏ nơ/vương miện).
+pub fn accessory(cv: &mut Canvas, acc: u8, hat: bool) {
+    if acc == 0 || !cv.has_head {
+        return;
+    }
+    let (side, flip, hdy) = cv.head;
+    let s = cv.s;
+    let t = (s * 2 / 3).max(1);
+    if side {
+        match acc {
+            1 | 2 => {
+                let a = spx(cv, 8, 3 + hdy, s / 2, 0, 0, flip);
+                let b = spx(cv, 11, 5 + hdy, s / 2, s / 3, 0, flip);
+                cv.line(a, b, OUTLINE, t + 2);
+                cv.line(a, b, RED, t);
+                if acc == 2 {
+                    let (x, y) = spx(cv, 11, 5 + hdy, 0, s / 2, s + s / 3, flip);
+                    cv.rect(x - 1, y - 1, s + s / 3 + 2, s + 2, OUTLINE);
+                    cv.rect(x, y, s + s / 3, s, GOLD);
+                    cv.rect(x + s / 2, y + s / 2, (s / 3).max(1), s / 2, GOLD_DARK);
+                }
+            }
+            3 if !hat => {
+                let c = [(11, -3 + hdy, BOW_PINK), (11, -2 + hdy, BOW_PINK), (12, -2 + hdy, darken(BOW_PINK)), (13, -3 + hdy, BOW_PINK), (13, -2 + hdy, BOW_PINK)];
+                deco(cv, &c, flip, &[], false, false);
+            }
+            4 => {
+                let (x, y) = spx(cv, 11, 0 + hdy, 0, 0, 2 * s + s / 3, flip);
+                cv.rect(x - s / 6, y, 2 * s + s / 3, 2 * s - s / 3, 0xFF20_2028);
+                let (hx, hy) = spx(cv, 11, 0 + hdy, s / 4, s / 4, (s / 3).max(1), flip);
+                cv.rect(hx, hy, (s / 3).max(1), s / 2, 0xFF9A_B0D0);
+                let a = spx(cv, 11, hdy, 0, s / 3, 0, flip);
+                let b = spx(cv, 9, hdy, 0, s / 2, 0, flip);
+                cv.line(a, b, 0xFF20_2028, (s / 3).max(1));
+            }
+            5 if !hat => {
+                let h = -2 + hdy;
+                let mut c: Vec<(i32, i32, u32)> = (9..=12).map(|x| (x, h, GOLD)).collect();
+                c.push((9, h - 1, GOLD));
+                c.push((12, h - 1, GOLD));
+                c.push((10, h, RED));
+                deco(cv, &c, flip, &[], false, true);
+            }
+            _ => {}
+        }
+    } else {
+        match acc {
+            1 | 2 => {
+                let (x, y) = cv.map(3, 5 + hdy, false);
+                cv.rect(x, y - t / 2, 8 * s, t + 2, OUTLINE);
+                cv.rect(x, y - t / 2 + 1, 8 * s, t, RED);
+                if acc == 2 {
+                    let (bx, by) = cv.map(7, 5 + hdy, false);
+                    let w = s + s / 2;
+                    cv.rect(bx - w / 2 - 1, by - 1, w + 2, w + 2, OUTLINE);
+                    cv.rect(bx - w / 2, by, w, w, GOLD);
+                    cv.rect(bx - w / 2 + 1, by + 1, (s / 3).max(1), (s / 3).max(1), 0xFFFF_F0B0);
+                    cv.rect(bx - (s / 3).max(1) / 2, by + w / 2, (s / 3).max(1), w / 2, GOLD_DARK);
+                }
+            }
+            3 if !hat => {
+                let h = -3 + hdy;
+                let c = [(9, h, BOW_PINK), (9, h + 1, BOW_PINK), (10, h + 1, darken(BOW_PINK)), (11, h, BOW_PINK), (11, h + 1, BOW_PINK)];
+                deco(cv, &c, false, &[], false, false);
+            }
+            4 => {
+                let dark = 0xFF20_2028;
+                for c in [3, 9] {
+                    let (x, y) = cv.map(c, 1 + hdy, false);
+                    cv.rect(x - s / 4, y, 2 * s + s / 2, 2 * s - s / 4, dark);
+                    cv.rect(x + s / 6, y + s / 4, (s / 3).max(1), s / 2, 0xFF9A_B0D0);
+                }
+                let (x, y) = cv.map(5, 1 + hdy, false);
+                cv.rect(x, y + s / 4, 4 * s, (s / 3).max(1), dark);
+            }
+            5 if !hat => {
+                let h = -1 + hdy;
+                let mut c: Vec<(i32, i32, u32)> = (4..=9).map(|x| (x, h, GOLD)).collect();
+                for x in [4, 6, 7, 9] {
+                    c.push((x, h - 1, GOLD));
+                }
+                c.push((6, h, RED));
+                c.push((7, h, RED));
+                deco(cv, &c, false, &[], false, true);
+            }
+            _ => {}
         }
     }
 }
