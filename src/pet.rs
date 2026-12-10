@@ -42,8 +42,30 @@ pub enum State {
     Sign,
     /// Chuyến đi biển (xem `update_beach`).
     Beach,
-    /// Giơ biển nhắc (nghỉ ngơi / Pomodoro).
+    /// Giơ biển nhắc (nghỉ ngơi / Pomodoro / lịch nhắc / pin...).
     Notice,
+    /// Lái ô tô mui trần chạy qua lại.
+    Drive,
+    /// Đuổi theo quả bóng và đá.
+    PlayBall,
+    /// Nặn người tuyết (khi có tuyết).
+    Snowman,
+}
+
+/// Thời tiết hiện tại.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Weather {
+    Clear,
+    Rain,
+    Snow,
+}
+
+/// Vị trí quả bóng (toạ độ màn hình).
+#[derive(Clone, Copy)]
+pub struct BallInfo {
+    pub cx: f32,
+    pub cy: f32,
+    pub r: f32,
 }
 
 /// Loại biển nhắc.
@@ -51,6 +73,10 @@ pub enum State {
 pub enum Notice {
     Water,
     Tomato,
+    Bowl,
+    Clock,
+    Battery,
+    Lixi,
 }
 
 // ---------- Câu nói ----------
@@ -82,6 +108,35 @@ const SAY_MORNING: &[&str] = &["Chào buổi sáng!", "Sáng nay ăn gì chưa?"
 const SAY_NOON: &[&str] = &["Đói bụng quá...", "Trưa rồi, đi ăn thôi!"];
 const SAY_EVENING: &[&str] = &["Tối rồi, nghỉ ngơi thôi~", "Hôm nay vất vả rồi!"];
 const SAY_NIGHT: &[&str] = &["Khuya rồi, đi ngủ đi bạn!", "Oáp... buồn ngủ ghê."];
+const SAY_HUNGRY: &[&str] = &[
+    "Đói quá... cho mình ăn đi!",
+    "Bụng kêu ọc ọc rồi nè",
+    "Có gì ăn không bạn?",
+];
+const SAY_SAD: &[&str] = &[
+    "Buồn quá... chơi với mình đi",
+    "Chẳng ai để ý tới mình...",
+    "Hu hu...",
+];
+const SAY_DRIVE: &[&str] = &[
+    "Bíp bíp!",
+    "Tránh đường nào!",
+    "Brừm brừm~",
+    "Đi chơi thôi!",
+];
+const SAY_BALL: &[&str] = &["Sút!", "Vào!!!", "Bắt được không?", "Hây za!"];
+const SAY_RAIN: &[&str] = &["Mưa rồi, may có ô!", "Lộp độp lộp độp~"];
+const SAY_SNOW: &[&str] = &[
+    "Tuyết rơi kìa!",
+    "Lạnh quá, may có mũ len!",
+    "Nặn người tuyết không?",
+];
+const SAY_TET: &[&str] = &[
+    "Chúc mừng năm mới!",
+    "An khang thịnh vượng!",
+    "Lì xì đi bạn ơi!",
+];
+const SAY_FEED: &[&str] = &["Ngon quá đi!", "Cảm ơn bạn nha!", "No căng bụng rồi~"];
 
 /// Con vật đang đứng trên gì.
 #[derive(Clone, Copy, PartialEq)]
@@ -122,10 +177,17 @@ pub enum Action {
     Sweep,
     Sleep,
     Beach,
+    Drive,
+    /// Cho ăn: 0 bánh mì, 1 cá, 2 kem, 3 cơm.
+    Feed(u8),
+    PlayBall,
+    Snowman,
 }
 
 pub enum Event {
     SpawnBaby(u32),
+    /// Đá quả bóng với vận tốc (vx, vy).
+    KickBall(f32, f32),
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +209,9 @@ pub struct World<'a> {
     pub hour: i32,
     pub minute: i32,
     pub chat: bool,
+    pub weather: Weather,
+    pub tet: bool,
+    pub ball: Option<BallInfo>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -163,6 +228,10 @@ enum PKind {
     Cloud,
     Steam,
     Bubble,
+    Rain,
+    Snow,
+    /// Pháo hoa / tia sáng, kèm màu.
+    Spark(u32),
 }
 
 struct Particle {
@@ -231,6 +300,20 @@ pub struct Pet {
     chat: bool,
     chat_cd: i32,
     visible: bool,
+    /// 0 = no căng, 100 = đói lả.
+    pub hunger: f32,
+    /// 0 = buồn rũ, 100 = vui hết cỡ.
+    pub joy: f32,
+    /// Món đang ăn (None = đang "ăn" file).
+    eating: Option<u8>,
+    car_color: usize,
+    weather: Weather,
+    tet: bool,
+    hover: i32,
+    kick_cd: i32,
+    /// Còn buồn bao nhiêu khung hình (ví dụ khi mất mạng).
+    pub sad_timer: i32,
+    snowman: i32,
 }
 
 impl Drop for Pet {
@@ -339,6 +422,16 @@ impl Pet {
                 chat: true,
                 chat_cd: 900,
                 visible: show,
+                hunger: 30.0,
+                joy: 70.0,
+                eating: None,
+                car_color: (seed % 4) as usize,
+                weather: Weather::Clear,
+                tet: false,
+                hover: 0,
+                kick_cd: 0,
+                sad_timer: 0,
+                snowman: 0,
             };
             pet.render();
             if show {
@@ -433,6 +526,9 @@ impl Pet {
                 | Coffee
                 | Sign
                 | Notice
+                | Drive
+                | PlayBall
+                | Snowman
         ) || (self.state == State::Sneeze && self.phase == 0)
             || (self.state == State::Beach && self.phase >= 1)
     }
@@ -539,6 +635,90 @@ impl Pet {
     /// Đổi màu thân.
     pub fn set_color(&mut self, color: usize) {
         self.color = color % COLORS.len();
+    }
+
+    /// Đặt thời tiết trực tiếp (dùng cho `--snapshot`).
+    pub fn set_weather(&mut self, w: Weather) {
+        self.weather = w;
+    }
+
+    /// Cộng/trừ độ vui (giữ trong 0..100).
+    pub fn cheer(&mut self, amount: f32) {
+        self.joy = (self.joy + amount).clamp(0.0, 100.0);
+    }
+
+    /// "No bụng 70% · Vui 80%".
+    pub fn status_text(&self) -> String {
+        format!(
+            "No bụng {}% · Vui {}%",
+            (100.0 - self.hunger).round() as i32,
+            self.joy.round() as i32
+        )
+    }
+
+    fn is_sad(&self) -> bool {
+        self.joy < 25.0 || self.sad_timer > 0
+    }
+
+    /// Cho ăn món `kind`.
+    pub fn start_feed(&mut self, kind: u8) {
+        if !self.grounded() {
+            return;
+        }
+        self.state = State::Eat;
+        self.phase = 0;
+        self.timer = 150;
+        self.eating = Some(kind);
+        self.say(match kind {
+            0 => "Bánh mì! Măm măm~",
+            1 => "Cá nướng thơm quá!",
+            2 => "Kem mát lạnh!",
+            _ => "Cơm ngon quá!",
+        });
+    }
+
+    fn start_drive(&mut self) {
+        self.start(State::Drive, 600, 1200);
+        self.cheer(8.0);
+        self.chat_now(SAY_DRIVE);
+    }
+
+    fn start_play(&mut self) {
+        self.state = State::PlayBall;
+        self.phase = 0;
+        self.timer = self.rand(600, 1000);
+        self.kick_cd = 0;
+    }
+
+    fn start_snowman(&mut self) {
+        self.state = State::Snowman;
+        self.phase = 0;
+        self.timer = 360;
+        self.snowman = 0;
+        self.dir = 1;
+    }
+
+    /// Bắn một chùm pháo hoa phía trên đầu.
+    fn firework(&mut self) {
+        let s = self.scale as f32;
+        let sf = self.sf();
+        let colors = [
+            0xFFFF_5A7A,
+            0xFFFF_E066,
+            0xFF7F_C8FF,
+            0xFFB4_8CFF,
+            0xFF8C_E07A,
+        ];
+        let color = colors[self.rand(0, colors.len() as i32) as usize];
+        let (cx, cy) = (
+            self.cx() + self.randf(-10.0, 10.0) * s,
+            self.y - self.randf(8.0, 14.0) * s,
+        );
+        for i in 0..14 {
+            let a = i as f32 / 14.0 * std::f32::consts::TAU;
+            let v = self.randf(1.2, 2.0) * sf;
+            self.spawn(PKind::Spark(color), cx, cy, a.cos() * v, a.sin() * v, 45);
+        }
     }
 
     fn walk_bounds(&self) -> (f32, f32) {
@@ -667,7 +847,10 @@ impl Pet {
         self.area = area;
         self.monitor = mon;
         let bw = (BODY_W * self.scale) as f32;
-        let (l, r) = (area.left as f32, (area.right as f32 - bw).max(area.left as f32 + 1.0));
+        let (l, r) = (
+            area.left as f32,
+            (area.right as f32 - bw).max(area.left as f32 + 1.0),
+        );
         self.state = State::Parachute;
         self.x = self.randf(l, r);
         self.y = (area.top - (BODY_H + 16) * self.scale) as f32;
@@ -786,6 +969,7 @@ impl Pet {
         self.state = State::Eat;
         self.phase = 0;
         self.timer = 150;
+        self.eating = None;
         self.chat_now(SAY_EAT);
     }
 
@@ -832,6 +1016,9 @@ impl Pet {
             hour: 0,
             minute: 1,
             chat: self.chat,
+            weather: self.weather,
+            tet: self.tet,
+            ball: None,
         };
         self.beach_trip = false;
         match a {
@@ -862,6 +1049,10 @@ impl Pet {
             Action::Sweep if on_ground => self.start(State::Sweep, 300, 600),
             Action::Sleep if on_ground => self.start(State::Sleep, 600, 1200),
             Action::Beach => self.start_beach(),
+            Action::Drive if on_ground => self.start_drive(),
+            Action::Feed(k) if on_ground => self.start_feed(k),
+            Action::PlayBall if on_ground => self.start_play(),
+            Action::Snowman if on_ground && self.support == Support::Floor => self.start_snowman(),
             _ => {}
         }
     }
@@ -886,7 +1077,14 @@ impl Pet {
         // Dù bay mất: vài cụm mây nhỏ chỗ cái dù.
         for i in 0..4 {
             let (cx, cy) = (self.cx() + (i as f32 - 1.5) * 4.0 * s, self.y - 12.0 * s);
-            self.spawn(PKind::Cloud, cx, cy, (i as f32 - 1.5) * 0.4 * sf, -0.8 * sf, 50);
+            self.spawn(
+                PKind::Cloud,
+                cx,
+                cy,
+                (i as f32 - 1.5) * 0.4 * sf,
+                -0.8 * sf,
+                50,
+            );
         }
         self.state = State::Beach;
         self.phase = 0;
@@ -941,6 +1139,9 @@ impl Pet {
             Baby,
             JumpWindow,
             Beach,
+            Drive,
+            PlayBall,
+            Snowman,
         }
         let table = [
             (30, A::Walk),
@@ -952,15 +1153,46 @@ impl Pet {
             (5, A::Sweep),
             (3, A::Parachute),
             (4, A::ChaseCursor),
-            (if on_floor && self.taskbar_below() { 4 } else { 0 }, A::Hide),
+            (
+                if on_floor && self.taskbar_below() {
+                    4
+                } else {
+                    0
+                },
+                A::Hide,
+            ),
             (if on_floor && !baby { 4 } else { 0 }, A::Fish),
             (4, A::Read),
             (if baby { 0 } else { 4 }, A::Coffee),
             (3, A::Sneeze),
             (if !baby && !others.is_empty() { 4 } else { 0 }, A::ChasePet),
-            (if !baby && !has_baby && w.pets.len() < 10 { 1 } else { 0 }, A::Baby),
+            (
+                if !baby && !has_baby && w.pets.len() < 10 {
+                    1
+                } else {
+                    0
+                },
+                A::Baby,
+            ),
             (6, A::JumpWindow),
-            (if on_floor && !baby && !w.night { 3 } else { 0 }, A::Beach),
+            (
+                if on_floor && !baby && !w.night && w.weather == Weather::Clear {
+                    3
+                } else {
+                    0
+                },
+                A::Beach,
+            ),
+            (if baby { 0 } else { 3 }, A::Drive),
+            (if w.ball.is_some() { 30 } else { 0 }, A::PlayBall),
+            (
+                if on_floor && w.weather == Weather::Snow {
+                    8
+                } else {
+                    0
+                },
+                A::Snowman,
+            ),
         ];
         let total: i32 = table.iter().map(|(wt, _)| *wt).sum();
         let mut r = self.rand(0, total);
@@ -984,7 +1216,21 @@ impl Pet {
                         22..=23 | 0..=4 => SAY_NIGHT,
                         _ => SAY_IDLE,
                     };
-                    let list = if self.rand(0, 2) == 0 { list } else { SAY_IDLE };
+                    let list = if self.hunger > 75.0 {
+                        SAY_HUNGRY
+                    } else if self.is_sad() {
+                        SAY_SAD
+                    } else if w.tet {
+                        SAY_TET
+                    } else if w.weather == Weather::Rain {
+                        SAY_RAIN
+                    } else if w.weather == Weather::Snow {
+                        SAY_SNOW
+                    } else if self.rand(0, 2) == 0 {
+                        list
+                    } else {
+                        SAY_IDLE
+                    };
                     self.chat_auto(list);
                 }
             }
@@ -1022,6 +1268,9 @@ impl Pet {
                 }
             }
             A::Beach => self.start_beach(),
+            A::Drive => self.start_drive(),
+            A::PlayBall => self.start_play(),
+            A::Snowman => self.start_snowman(),
         }
         None
     }
@@ -1046,6 +1295,41 @@ impl Pet {
         if self.chat_cd > 0 {
             self.chat_cd -= 1;
         }
+        if self.sad_timer > 0 {
+            self.sad_timer -= 1;
+        }
+        if self.kick_cd > 0 {
+            self.kick_cd -= 1;
+        }
+        // Đói dần sau ~5 giờ, buồn dần sau ~4 giờ không ai chơi cùng.
+        self.hunger = (self.hunger + 100.0 / (5.0 * 3600.0 * 60.0)).min(100.0);
+        self.joy = (self.joy - 100.0 / (4.0 * 3600.0 * 60.0)).max(0.0);
+        if self.weather != w.weather && self.parent.is_none() {
+            match w.weather {
+                Weather::Rain => self.chat_now(SAY_RAIN),
+                Weather::Snow => self.chat_now(SAY_SNOW),
+                Weather::Clear => {}
+            }
+        }
+        self.weather = w.weather;
+        self.tet = w.tet;
+        self.weather_particles();
+        // Rê chuột lên con vật ~1 giây: nó nói chỉ số no/vui.
+        let (bw, bh) = self.box_px();
+        let c = w.cursor;
+        let over = (c.x as f32) >= self.x
+            && (c.x as f32) <= self.x + bw
+            && (c.y as f32) >= self.y
+            && (c.y as f32) <= self.y + bh;
+        if over && !self.dragging {
+            self.hover += 1;
+            if self.hover == 50 {
+                let t = self.status_text();
+                self.say(&t);
+            }
+        } else {
+            self.hover = 0;
+        }
         if self.say_timer > 0 {
             self.say_timer -= 1;
             if self.say_timer == 0 {
@@ -1061,8 +1345,7 @@ impl Pet {
             }
         }
         let (bw, bh) = self.box_px();
-        let (area, mon) =
-            sys::monitor_at((self.x + bw / 2.0) as i32, (self.y + bh / 2.0) as i32);
+        let (area, mon) = sys::monitor_at((self.x + bw / 2.0) as i32, (self.y + bh / 2.0) as i32);
         self.area = area;
         self.monitor = mon;
 
@@ -1151,7 +1434,11 @@ impl Pet {
                 }
             }
             State::Walk => {
-                let sp = if self.heavy { 0.6 } else { 1.0 } * sf;
+                let sp = if self.heavy || self.hunger > 80.0 || self.is_sad() {
+                    0.6
+                } else {
+                    1.0
+                } * sf;
                 if let Some(side) = self.walk_step(sp) {
                     match self.support {
                         Support::Floor => {
@@ -1312,6 +1599,17 @@ impl Pet {
                     }
                 } else if self.timer <= 0 {
                     self.spawn_heart();
+                    match self.eating.take() {
+                        Some(_) => {
+                            self.hunger = (self.hunger - 45.0).max(0.0);
+                            self.cheer(12.0);
+                            self.chat_now(SAY_FEED);
+                        }
+                        None => {
+                            self.hunger = (self.hunger - 10.0).max(0.0);
+                            self.cheer(4.0);
+                        }
+                    }
                     self.start(State::Idle, 60, 120);
                 }
             }
@@ -1352,10 +1650,56 @@ impl Pet {
                 }
             }
             State::Beach => self.update_beach(),
+            State::Drive => {
+                let fast = if self.hunger > 80.0 { 1.4 } else { 2.2 };
+                if let Some(side) = self.walk_step(fast * sf) {
+                    self.dir = -side;
+                    if self.rand(0, 3) == 0 {
+                        self.chat_auto(SAY_DRIVE);
+                    }
+                }
+                if self.tick % 4 == 0 {
+                    let (ex, ey) = self.body_px(-5.0, 7.5, self.dir < 0);
+                    let vx = -self.dir as f32 * self.randf(0.5, 1.5) * sf;
+                    let vy = -self.randf(0.1, 0.6) * sf;
+                    self.spawn(PKind::Smoke, ex, ey, vx, vy, 26);
+                }
+                if self.rand(0, 500) == 0 {
+                    self.chat_auto(SAY_DRIVE);
+                }
+                ev = self.tick_timer(w);
+            }
+            State::PlayBall => ev = self.update_play(w),
+            State::Snowman => {
+                self.timer -= 1;
+                if self.phase == 0 {
+                    self.snowman = (1 + (360 - self.timer) / 120).clamp(1, 3);
+                    if self.tick % 7 == 0 {
+                        let (dx, dy) = self.body_px(16.0, 8.0, false);
+                        let vx = self.randf(-0.4, 1.0) * sf;
+                        let vy = -self.randf(0.8, 1.8) * sf;
+                        self.spawn(PKind::Snow, dx, dy, vx, vy, 26);
+                    }
+                    if self.timer <= 0 {
+                        self.snowman = 3;
+                        self.phase = 1;
+                        self.timer = 300;
+                        self.spawn_heart();
+                        self.cheer(10.0);
+                        self.chat_now(&["Người tuyết xong rồi!", "Đẹp trai chưa nè!"]);
+                    }
+                } else if self.timer <= 0 {
+                    self.snowman = 0;
+                    self.start(State::Idle, 60, 120);
+                }
+            }
             State::Notice => {
                 self.timer -= 1;
                 if self.tick % 60 == 0 {
                     self.spawn_heart();
+                }
+                if self.notice_icon == Notice::Lixi && self.tick % 25 == 0 {
+                    self.firework();
                 }
                 if self.timer <= 0 {
                     self.start(State::Idle, 60, 120);
@@ -1395,7 +1739,10 @@ impl Pet {
         if self.parent.is_none()
             && w.minute == 0
             && w.hour != self.hour_shown
-            && matches!(self.state, Idle | Walk | Sweep | Read | Coffee | Fish | Dance)
+            && matches!(
+                self.state,
+                Idle | Walk | Sweep | Read | Coffee | Fish | Dance
+            )
         {
             self.hour_shown = w.hour;
             self.sign_hour = w.hour;
@@ -1419,6 +1766,68 @@ impl Pet {
                     }
                 }
             }
+        }
+    }
+
+    /// Chạy tới quả bóng và đá nó.
+    fn update_play(&mut self, w: &World) -> Option<Event> {
+        let sf = self.sf();
+        let s = self.scale as f32;
+        let Some(b) = w.ball else {
+            self.start(State::Idle, 60, 120);
+            return None;
+        };
+        self.face(b.cx);
+        let dx = b.cx - self.cx();
+        let reach = b.r + self.box_px().0 / 2.0;
+        let low = b.cy + b.r >= self.feet() - 8.0 * s;
+        let mut ev = None;
+        if dx.abs() > reach * 0.8 {
+            let sp = if self.parent.is_some() { 1.8 } else { 2.3 } * sf;
+            self.walk_step(sp);
+        } else if low && self.kick_cd == 0 {
+            let d = if dx >= 0.0 { 1.0 } else { -1.0 };
+            let vx = d * self.randf(4.0, 9.0) * sf;
+            let vy = -self.randf(3.0, 9.0) * sf;
+            ev = Some(Event::KickBall(vx, vy));
+            self.kick_cd = 45;
+            self.cheer(3.0);
+            self.spawn_heart();
+            if self.rand(0, 3) == 0 {
+                self.chat_now(SAY_BALL);
+            }
+        }
+        self.timer -= 1;
+        if self.timer <= 0 {
+            self.start(State::Idle, 60, 120);
+        }
+        ev
+    }
+
+    /// Hạt mưa / bông tuyết rơi quanh con vật.
+    fn weather_particles(&mut self) {
+        if !self.visible {
+            return;
+        }
+        let sf = self.sf();
+        let s = self.scale as f32;
+        let left = self.x - (BODY_X as f32) * s;
+        let width = (GW as f32) * s;
+        let top = self.y - (BODY_Y as f32 - 5.0) * s;
+        match self.weather {
+            Weather::Rain if self.tick % 3 == 0 => {
+                let x = self.cx() + self.randf(-6.0, 6.0) * s;
+                self.spawn(PKind::Rain, x, top, 0.0, 4.5 * sf, 40);
+            }
+            Weather::Snow if self.tick % 7 == 0 => {
+                let x = left + self.randf(0.0, width);
+                self.spawn(PKind::Snow, x, top - 4.0 * s, 0.0, 0.7 * sf, 160);
+            }
+            _ => {}
+        }
+        if self.is_sad() && self.state == State::Idle && self.tick % 90 == 0 {
+            let (tx, ty) = self.body_px(4.0, 4.0, false);
+            self.spawn(PKind::Sweat, tx, ty, 0.0, 0.5 * sf, 35);
         }
     }
 
@@ -1512,7 +1921,11 @@ impl Pet {
             4 => {
                 self.timer -= 1;
                 if self.tick % 400 == 200 {
-                    self.chat_auto(&["Thư giãn quá~", "Nắng đẹp ghê!", "Ước gì ngày nào cũng thế này..."]);
+                    self.chat_auto(&[
+                        "Thư giãn quá~",
+                        "Nắng đẹp ghê!",
+                        "Ước gì ngày nào cũng thế này...",
+                    ]);
                 }
                 if self.timer <= 0 {
                     self.phase = 5;
@@ -1660,6 +2073,12 @@ impl Pet {
                     let _ = tick;
                 }
                 PKind::Heart => {}
+                PKind::Rain => {}
+                PKind::Snow => p.x += (age * 0.05).sin() * 0.5,
+                PKind::Spark(_) => {
+                    p.vx *= 0.96;
+                    p.vy = p.vy * 0.96 + 0.04;
+                }
             }
         }
         self.particles.retain(|p| p.life > 0);
@@ -1692,6 +2111,8 @@ impl Pet {
         self.water = 0.0;
         self.sand = 0.0;
         self.castle = 0;
+        self.eating = None;
+        self.snowman = 0;
     }
 
     pub fn drag_move(&mut self) {
@@ -1719,6 +2140,7 @@ impl Pet {
         if !self.drag_moved {
             self.jump();
             self.spawn_heart();
+            self.cheer(3.0);
             if self.rand(0, 2) == 0 {
                 self.chat_now(SAY_CLICK);
             }
@@ -1738,7 +2160,13 @@ impl Pet {
     }
 
     /// Vẽ một tư thế ra bộ đệm (dùng cho `--snapshot` để kiểm tra sprite).
-    pub fn snapshot(&mut self, state: State, phase: i32, night: bool, heavy: bool) -> (i32, i32, Vec<u32>) {
+    pub fn snapshot(
+        &mut self,
+        state: State,
+        phase: i32,
+        night: bool,
+        heavy: bool,
+    ) -> (i32, i32, Vec<u32>) {
         self.state = state;
         self.tick = 20;
         self.night = night;
@@ -1753,18 +2181,56 @@ impl Pet {
             State::Rocket => self.phase = 1,
             State::Fish => self.phase = 1,
             State::Hide => self.sink = 4.0,
-            State::Eat => self.timer = 140,
             State::Coffee => self.timer = 160,
             State::Sneeze => self.timer = 30,
             State::Sign => self.sign_hour = 14,
             State::Beach => {
                 self.phase = phase;
-                self.water = if phase <= 1 { 1.0 } else if phase == 2 { 0.5 } else { 0.0 };
-                self.sand = if phase == 2 { 0.5 } else if phase >= 3 { 1.0 } else { 0.0 };
-                self.sink = if phase == 1 { 3.0 } else if phase == 2 { 1.5 } else { 0.0 };
+                self.water = if phase <= 1 {
+                    1.0
+                } else if phase == 2 {
+                    0.5
+                } else {
+                    0.0
+                };
+                self.sand = if phase == 2 {
+                    0.5
+                } else if phase >= 3 {
+                    1.0
+                } else {
+                    0.0
+                };
+                self.sink = if phase == 1 {
+                    3.0
+                } else if phase == 2 {
+                    1.5
+                } else {
+                    0.0
+                };
                 self.castle = if phase == 3 { 2 } else { 3 };
             }
-            State::Notice => self.notice_icon = if phase == 0 { Notice::Water } else { Notice::Tomato },
+            State::Notice => {
+                self.notice_icon = match phase {
+                    0 => Notice::Water,
+                    1 => Notice::Tomato,
+                    2 => Notice::Bowl,
+                    3 => Notice::Clock,
+                    4 => Notice::Battery,
+                    _ => Notice::Lixi,
+                }
+            }
+            State::Snowman => {
+                self.phase = 1;
+                self.snowman = 3;
+            }
+            State::Eat => {
+                self.timer = 140;
+                self.eating = if phase > 0 {
+                    Some((phase - 1) as u8)
+                } else {
+                    None
+                };
+            }
             _ => {}
         }
         self.render();
@@ -1797,7 +2263,12 @@ impl Pet {
                 PKind::Smoke | PKind::Steam => {
                     let grow = if p.kind == PKind::Smoke { 1.5 } else { 0.6 };
                     let size = s + ((1.0 - a) * s as f32 * grow) as i32;
-                    cv.block(px - size / 2, py - size / 2, size, with_alpha(SMOKE, a * 0.8));
+                    cv.block(
+                        px - size / 2,
+                        py - size / 2,
+                        size,
+                        with_alpha(SMOKE, a * 0.8),
+                    );
                 }
                 PKind::Dust => cv.block(px, py, unit, with_alpha(DUST, a)),
                 PKind::Crumb => cv.block(px, py, unit, with_alpha(WHITE, a)),
@@ -1809,6 +2280,13 @@ impl Pet {
                 PKind::Fish => cv.pattern(&FISH_SHAPE, px, py, unit, with_alpha(FISH, a)),
                 PKind::Cloud => cv.pattern(&CLOUD_SHAPE, px, py, s, with_alpha(SMOKE, a)),
                 PKind::Bubble => cv.pattern(&BUBBLE_SHAPE, px, py, unit, with_alpha(SEA_FOAM, a)),
+                PKind::Rain => {
+                    let c = with_alpha(RAIN, 0.85);
+                    cv.block(px, py, unit, c);
+                    cv.block(px, py + unit, unit, c);
+                }
+                PKind::Snow => cv.block(px, py, unit, with_alpha(SNOW, a.min(0.6) / 0.6)),
+                PKind::Spark(c) => cv.block(px, py, unit, with_alpha(c, a)),
             }
         }
 
@@ -1849,13 +2327,28 @@ impl Pet {
                 front(&mut cv, &LEGS_A, true, Eyes::Closed, Mouth::None);
                 cap.2 = 1;
             }
-            State::Idle => front(&mut cv, &LEGS_A, false, open(look), pant),
+            State::Idle => {
+                if self.is_sad() && pant == Mouth::None {
+                    let eyes = if blink { Eyes::Closed } else { Eyes::Down };
+                    front(&mut cv, &LEGS_A, false, eyes, Mouth::Line);
+                } else {
+                    front(&mut cv, &LEGS_A, false, open(look), pant);
+                }
+            }
             State::Drag => {
-                let legs = if (tick / 4) % 2 == 1 { &LEGS_B } else { &LEGS_A };
+                let legs = if (tick / 4) % 2 == 1 {
+                    &LEGS_B
+                } else {
+                    &LEGS_A
+                };
                 front(&mut cv, legs, false, Eyes::Closed, Mouth::Open);
             }
             State::Walk | State::Chase | State::Flee | State::Follow => {
-                let div = if matches!(self.state, State::Walk | State::Follow) { 6 } else { 3 };
+                let div = if matches!(self.state, State::Walk | State::Follow) {
+                    6
+                } else {
+                    3
+                };
                 side(&mut cv, ((tick / div) % 4) as usize, flip, !blink);
                 cap.1 = flip;
             }
@@ -1889,7 +2382,11 @@ impl Pet {
                 front(&mut cv, &LEGS_B, false, open(0), Mouth::None);
             }
             State::Climb => {
-                cv.xf = if self.wall > 0 { Xf::ClimbRight } else { Xf::ClimbLeft };
+                cv.xf = if self.wall > 0 {
+                    Xf::ClimbRight
+                } else {
+                    Xf::ClimbLeft
+                };
                 side(&mut cv, ((tick / 8) % 4) as usize, false, !blink);
             }
             State::Ceiling => {
@@ -1909,10 +2406,18 @@ impl Pet {
                 } else {
                     Mouth::Line
                 };
-                let eyes = if self.phase == 1 { Eyes::Closed } else { open(0) };
+                let eyes = if self.phase == 1 {
+                    Eyes::Closed
+                } else {
+                    open(0)
+                };
                 front(&mut cv, &LEGS_A, false, eyes, chew);
-                if self.phase == 0 && self.timer > 100 {
-                    paper(&mut cv, 1 + (self.timer - 100) / 17);
+                match self.eating {
+                    Some(k) if self.phase == 0 => food(&mut cv, k, (self.timer + 29) / 30),
+                    None if self.phase == 0 && self.timer > 100 => {
+                        paper(&mut cv, 1 + (self.timer - 100) / 17)
+                    }
+                    _ => {}
                 }
             }
             State::Dance => {
@@ -1970,7 +2475,9 @@ impl Pet {
                     sand: self.sand,
                     castle: self.castle,
                     sink: self.sink,
-                    floor_dy: ((self.area.bottom as f32 - self.feet()) / s as f32).round().max(0.0) as i32,
+                    floor_dy: ((self.area.bottom as f32 - self.feet()) / s as f32)
+                        .round()
+                        .max(0.0) as i32,
                     flip,
                     blink,
                     sip: self.timer % 150 < 30,
@@ -1978,17 +2485,84 @@ impl Pet {
                 beach_scene(&mut cv, &pose);
                 cap.0 = false;
             }
+            State::Drive => {
+                side_body(&mut cv, flip, !blink);
+                car(
+                    &mut cv,
+                    flip,
+                    tick / 3,
+                    CAR_COLORS[self.car_color % CAR_COLORS.len()],
+                );
+                cap.1 = flip;
+            }
+            State::PlayBall => {
+                side(&mut cv, ((tick / 3) % 4) as usize, flip, !blink);
+                if self.kick_cd > 30 {
+                    arm(&mut cv, flip, true);
+                }
+                cap.1 = flip;
+            }
+            State::Snowman => {
+                snowman(&mut cv, self.snowman);
+                if self.phase == 0 {
+                    side(&mut cv, 0, false, !blink);
+                    swim_arm(&mut cv, false, if (tick / 12) % 2 == 0 { 0 } else { 2 });
+                } else {
+                    front(&mut cv, &LEGS_A, false, open(1), Mouth::Open);
+                    arm(&mut cv, false, (tick / 10) % 2 == 0);
+                }
+            }
             State::Notice => {
                 let icon = match self.notice_icon {
                     Notice::Water => &ICON_GLASS,
                     Notice::Tomato => &ICON_TOMATO,
+                    Notice::Bowl => &ICON_BOWL,
+                    Notice::Clock => &ICON_CLOCK,
+                    Notice::Battery => &ICON_BATTERY,
+                    Notice::Lixi => &ICON_LIXI,
                 };
                 notice_scene(&mut cv, icon, tick, blink);
                 cap.0 = false;
             }
         }
-        if cap.0 && self.state != State::Parachute {
-            nightcap(&mut cv, cap.1, cap.2);
+        {
+            use State::*;
+            let hat_ok = !matches!(
+                self.state,
+                Parachute | Beach | Notice | Sign | Climb | Ceiling | Hide
+            );
+            if self.weather == Weather::Snow && hat_ok {
+                beanie(&mut cv, cap.1, cap.2);
+            } else if cap.0 && self.state != Parachute {
+                nightcap(&mut cv, cap.1, cap.2);
+            }
+            if self.weather == Weather::Rain {
+                if !matches!(
+                    self.state,
+                    Climb | Ceiling | Rocket | Hide | Beach | Parachute
+                ) {
+                    rain_cloud(&mut cv, tick);
+                }
+                if matches!(
+                    self.state,
+                    Idle | Walk
+                        | Chase
+                        | Flee
+                        | Follow
+                        | Read
+                        | Coffee
+                        | Wave
+                        | Sweep
+                        | Fish
+                        | Drive
+                        | PlayBall
+                        | Sleep
+                        | Dizzy
+                        | Land
+                ) {
+                    small_umbrella(&mut cv, cap.1);
+                }
+            }
         }
 
         unsafe {
@@ -2025,6 +2599,7 @@ impl Pet {
             State::Sign | State::Notice => 13,
             State::Parachute => 17,
             State::Beach if self.phase >= 3 => 12,
+            _ if self.weather == Weather::Rain => 16,
             State::Climb | State::Ceiling => 1,
             _ => 4,
         };

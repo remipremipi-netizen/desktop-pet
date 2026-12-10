@@ -125,9 +125,9 @@ pub fn plat_ok(plats: &[Plat], i: usize, x: f32, area: &RECT) -> bool {
         return false;
     }
     let (xi, yi) = (x as i32, r.top + 2);
-    !plats[..i].iter().any(|o| {
-        xi >= o.rect.left && xi < o.rect.right && yi >= o.rect.top && yi < o.rect.bottom
-    })
+    !plats[..i]
+        .iter()
+        .any(|o| xi >= o.rect.left && xi < o.rect.right && yi >= o.rect.top && yi < o.rect.bottom)
 }
 
 /// Cửa sổ đang focus có phủ kín màn hình không (game / video toàn màn hình).
@@ -195,6 +195,117 @@ pub fn ram_load() -> f32 {
     }
 }
 
+/// Ngày giờ địa phương. `wday`: 0 = Chủ nhật, 1 = thứ Hai ... 6 = thứ Bảy.
+#[derive(Clone, Copy)]
+pub struct Now {
+    pub year: i32,
+    pub month: i32,
+    pub day: i32,
+    pub wday: i32,
+    pub hour: i32,
+    pub minute: i32,
+}
+
+impl Now {
+    /// Số ngày kể từ 1970-01-01 (để so sánh ngày, ví dụ với Tết).
+    pub fn days(&self) -> i64 {
+        days_from_civil(self.year, self.month, self.day)
+    }
+    /// Mã ngày dạng yyyymmdd.
+    pub fn ymd(&self) -> u32 {
+        (self.year * 10000 + self.month * 100 + self.day) as u32
+    }
+}
+
+pub fn days_from_civil(y: i32, m: i32, d: i32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y } as i64;
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub fn now() -> Now {
+    unsafe {
+        let mut st: SYSTEMTIME = zeroed();
+        GetLocalTime(&mut st);
+        Now {
+            year: st.wYear as i32,
+            month: st.wMonth as i32,
+            day: st.wDay as i32,
+            wday: st.wDayOfWeek as i32,
+            hour: st.wHour as i32,
+            minute: st.wMinute as i32,
+        }
+    }
+}
+
+/// Mùng 1 Tết Âm lịch các năm tới (năm, tháng, ngày dương lịch).
+const TET: [(i32, i32, i32); 8] = [
+    (2026, 2, 17),
+    (2027, 2, 6),
+    (2028, 1, 26),
+    (2029, 2, 13),
+    (2030, 2, 3),
+    (2031, 1, 23),
+    (2032, 2, 11),
+    (2033, 1, 31),
+];
+
+/// Đang trong dịp Tết (từ 30 Tết tới mùng 5).
+pub fn is_tet(n: &Now) -> bool {
+    let d = n.days();
+    TET.iter().any(|&(y, m, dd)| {
+        let t = days_from_civil(y, m, dd);
+        d >= t - 1 && d <= t + 4
+    })
+}
+
+/// Pin: (đang cắm sạc, phần trăm pin) hoặc None nếu máy không có pin.
+pub fn battery() -> Option<(bool, u8)> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    unsafe {
+        let mut ps: SYSTEM_POWER_STATUS = zeroed();
+        if GetSystemPowerStatus(&mut ps) == 0 {
+            return None;
+        }
+        // 128 = không có pin, 255 = không rõ.
+        if ps.BatteryFlag == 128 || ps.BatteryFlag == 255 || ps.BatteryLifePercent > 100 {
+            return None;
+        }
+        Some((ps.ACLineStatus == 1, ps.BatteryLifePercent))
+    }
+}
+
+/// Mở một file bằng chương trình mặc định (ví dụ Notepad cho .txt).
+pub fn open_file(path: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let verb = wide("open");
+    let p = wide(path);
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            p.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// Thư mục dữ liệu của app: %LOCALAPPDATA%\DesktopPet (tạo nếu chưa có).
+pub fn data_dir() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("DesktopPet");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 pub fn local_time() -> (i32, i32) {
     unsafe {
         let mut st: SYSTEMTIME = zeroed();
@@ -223,7 +334,14 @@ pub fn autostart_enabled() -> bool {
             return false;
         }
         let name = wide(RUN_NAME);
-        let r = RegQueryValueExW(hk, name.as_ptr(), null(), null_mut(), null_mut(), null_mut());
+        let r = RegQueryValueExW(
+            hk,
+            name.as_ptr(),
+            null(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        );
         RegCloseKey(hk);
         r == ERROR_SUCCESS
     }

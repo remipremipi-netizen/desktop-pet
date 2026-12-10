@@ -18,6 +18,12 @@ Những con pixel màu cam sống trên màn hình Windows. Viết bằng Rust +
 - **Bong bóng chat**: thỉnh thoảng nói chuyện bằng tiếng Việt (chào buổi sáng, đói bụng, bị ném thì kêu chóng mặt...); tắt được ở khay
 - **Nhắc nghỉ ngơi**: mỗi 20/30/45/60 phút giơ biển nhắc uống nước, nghỉ mắt, vươn vai
 - **Pomodoro**: 25 phút làm / 5 phút nghỉ (nghỉ dài 15 phút sau mỗi 4 phiên); giơ biển + thông báo Windows khi hết giờ, thời gian còn lại hiện khi rê chuột lên icon khay
+- **Lịch nhắc tự đặt giờ** (ăn trưa, giải lao, tan làm...): sửa file `%LOCALAPPDATA%\DesktopPet\lich-nhac.txt` từ menu khay > Lịch nhắc > Sửa lịch nhắc. Mỗi dòng `11:30 T2-T6 Đến giờ ăn trưa rồi!`; lưu là app tự cập nhật
+- **Lái ô tô**: ngồi ô tô mui trần chạy qua lại, nhả khói, bấm còi "Bíp bíp!"
+- **Cho ăn & độ vui**: chỉ số no bụng / vui (rê chuột lên con vật để xem); chuột phải > Cho ăn (bánh mì, cá, kem, cơm). Đói thì kêu, buồn thì rơi nước mắt và đi chậm
+- **Chơi bóng**: quả bóng bãi biển nảy trên màn hình, các con đuổi theo và đá; kéo/ném bóng được bằng chuột
+- **Thời tiết & mùa**: thỉnh thoảng mưa (che ô), tháng 12 có tuyết (đội mũ len, nặn người tuyết), Tết giơ lì xì và bắn pháo hoa, chúc Giáng sinh / năm mới
+- **Báo pin & mạng**: pin còn 20% / 10% thì nhắc cắm sạc, cắm sạc thì vui; mất mạng thì buồn, có mạng lại thì nhảy cẫng lên
 - **Đổi màu**: 7 màu (cam, xanh dương, xanh lá, hồng, tím, vàng, xám), cho tất cả hoặc mỗi con một màu; đổi riêng từng con bằng chuột phải
 - Icon khay hệ thống, khởi động cùng Windows (HKCU), tự ẩn khi có game/video toàn màn hình
 
@@ -51,5 +57,8 @@ App được cài vào `%LOCALAPPDATA%\Programs\DesktopPet`, kèm shortcut trong
 - `src/pet.rs` — trạng thái, vật lý, hành vi của một con
 - `src/draw.rs` — sprite pixel và phụ kiện
 - `src/bubble.rs` — bong bóng chat (cửa sổ layered, chữ vẽ bằng GDI)
+- `src/ball.rs` — quả bóng (cửa sổ layered, vật lý nảy, kéo/ném)
+- `src/schedule.rs` — đọc file lịch nhắc (có unit test)
+- `src/net.rs` — kiểm tra có Internet (Network List Manager)
 - `src/sys.rs` — màn hình, cửa sổ, CPU/RAM, registry HKCU
 - `src/audio.rs` — đo âm lượng loa để nhảy theo nhạc

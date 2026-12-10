@@ -9,12 +9,16 @@
 #![windows_subsystem = "windows"]
 
 mod audio;
+mod ball;
 mod bubble;
 mod draw;
+mod net;
 mod pet;
+mod schedule;
 mod sys;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -27,7 +31,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use pet::{Action, Event, Notice, Pet, PetInfo, State, World, PET_CLASS};
+use pet::{Action, BallInfo, Event, Notice, Pet, PetInfo, State, Weather, World, PET_CLASS};
 use sys::{wide, Plat};
 
 const TRAY_CLASS: &str = "DesktopPetTray";
@@ -51,6 +55,12 @@ const M_WAVE: i32 = 12;
 const M_SWEEP: i32 = 13;
 const M_SLEEP: i32 = 14;
 const M_BEACH: i32 = 15;
+const M_DRIVE: i32 = 16;
+const M_BALL: i32 = 17;
+const M_SNOWMAN: i32 = 18;
+// Cho ăn: M_FEED + món (0 bánh mì, 1 cá, 2 kem, 3 cơm).
+const M_FEED: i32 = 20;
+const FOODS: [&str; 4] = ["Bánh mì", "Cá nướng", "Kem", "Cơm"];
 const M_ADD: i32 = 50;
 const M_BABY: i32 = 51;
 const M_REMOVE: i32 = 52;
@@ -72,6 +82,14 @@ const M_POMO_STOP: i32 = 112;
 const M_COLOR_ALL: i32 = 120;
 // Màu riêng một con (menu chuột phải).
 const M_COLOR_ONE: i32 = 140;
+const M_SCHED_ON: i32 = 160;
+const M_SCHED_EDIT: i32 = 161;
+const M_WEATHER_AUTO: i32 = 170;
+const M_RAIN_NOW: i32 = 171;
+const M_SNOW_NOW: i32 = 172;
+const M_CLEAR_NOW: i32 = 173;
+const M_ALERTS: i32 = 180;
+const M_BALL_AWAY: i32 = 190;
 
 const POMO_WORK: u64 = 25 * 60;
 const POMO_BREAK: u64 = 5 * 60;
@@ -122,6 +140,25 @@ struct App {
     remind_next: Instant,
     pomo: Option<Pomo>,
     tip: String,
+    weather: Weather,
+    weather_auto: bool,
+    /// Thời tiết hiện tại giữ tới lúc này (sau đó trời quang / có thể đổi).
+    weather_until: Instant,
+    ball: Option<ball::Ball>,
+    sched_on: bool,
+    sched: Vec<schedule::Entry>,
+    sched_mtime: Option<std::time::SystemTime>,
+    sched_fired: HashSet<(u32, i32, String)>,
+    /// Báo pin yếu / mất mạng.
+    alerts: bool,
+    last_power: Option<(bool, u8)>,
+    /// Mức pin đã cảnh báo gần nhất (100 = chưa cảnh báo).
+    batt_warned: u8,
+    net: net::Net,
+    last_online: Option<bool>,
+    /// Ngày (yyyymmdd) đã chúc Tết / Giáng sinh.
+    greeted: u32,
+    seconds: u64,
 }
 
 thread_local! {
@@ -245,6 +282,9 @@ impl App {
             for p in &mut self.pets {
                 p.set_visible(show);
             }
+            if let Some(b) = &mut self.ball {
+                b.set_visible(show);
+            }
         }
     }
 
@@ -310,7 +350,7 @@ impl App {
                 p.notify(kind, text);
             }
         }
-        if !shown || kind == Notice::Tomato {
+        if !shown || kind != Notice::Water {
             unsafe { self.balloon(title, text) };
         }
     }
@@ -343,7 +383,11 @@ impl App {
     fn pomo_status(&self) -> Option<String> {
         let p = self.pomo?;
         let left = p.end.saturating_duration_since(Instant::now()).as_secs();
-        let what = if p.work { "Đang làm việc" } else { "Đang nghỉ" };
+        let what = if p.work {
+            "Đang làm việc"
+        } else {
+            "Đang nghỉ"
+        };
         Some(format!("{}: còn {}:{:02}", what, left / 60, left % 60))
     }
 
@@ -358,6 +402,188 @@ impl App {
         }
     }
 
+    fn sched_path() -> std::path::PathBuf {
+        sys::data_dir().join("lich-nhac.txt")
+    }
+
+    /// Đọc lại file lịch nhắc nếu đã đổi (tạo file mẫu nếu chưa có).
+    fn load_schedule(&mut self, force: bool) {
+        let path = Self::sched_path();
+        if !path.exists() {
+            let mut data = vec![0xEF, 0xBB, 0xBF]; // BOM để Notepad đọc đúng tiếng Việt
+            data.extend_from_slice(schedule::DEFAULT_FILE.replace('\n', "\r\n").as_bytes());
+            let _ = std::fs::write(&path, data);
+        }
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if !force && mtime == self.sched_mtime {
+            return;
+        }
+        self.sched_mtime = mtime;
+        if let Ok(bytes) = std::fs::read(&path) {
+            self.sched = schedule::parse(&String::from_utf8_lossy(&bytes));
+        }
+    }
+
+    fn edit_schedule(&mut self) {
+        self.load_schedule(false);
+        sys::open_file(&Self::sched_path().to_string_lossy());
+    }
+
+    fn set_weather(&mut self, w: Weather, minutes: u64) {
+        self.weather = w;
+        self.weather_until = Instant::now() + Duration::from_secs(minutes * 60);
+    }
+
+    /// Thời tiết tự đổi: thỉnh thoảng mưa (tháng 12 thì tuyết).
+    fn auto_weather(&mut self, now: &sys::Now) {
+        if !self.weather_auto || Instant::now() < self.weather_until {
+            return;
+        }
+        if self.weather != Weather::Clear {
+            self.set_weather(Weather::Clear, 10); // tạnh, quang ít nhất 10 phút
+            return;
+        }
+        let winter = now.month == 12;
+        let chance = if winter { 25 } else { 6 }; // % mỗi phút
+        if (self.rand() % 100) < chance {
+            let mins = 3 + self.rand() % 6;
+            self.set_weather(if winter { Weather::Snow } else { Weather::Rain }, mins);
+        } else {
+            self.weather_until = Instant::now() + Duration::from_secs(60);
+        }
+    }
+
+    fn spawn_ball(&mut self, near: Option<HWND>) {
+        let scale = self.scale_for(false);
+        let (cx, cy) = match near.and_then(|h| self.pets.iter().find(|p| p.hwnd == h)) {
+            Some(p) => (p.cx(), p.feet() - 160.0),
+            None => {
+                let c = sys::cursor_pos();
+                (c.x as f32, c.y as f32 - 100.0)
+            }
+        };
+        self.ball = Some(ball::Ball::new(scale, cx, cy, self.shown));
+        for p in &mut self.pets {
+            p.cheer(5.0);
+        }
+    }
+
+    /// Lịch nhắc, pin, mạng, ngày lễ, thời tiết (mỗi giây).
+    fn checks(&mut self) {
+        self.seconds += 1;
+        let sec = self.seconds;
+        let now = sys::now();
+
+        if sec % 5 == 0 {
+            self.load_schedule(false);
+        }
+        if self.sched_on {
+            let ymd = now.ymd();
+            let due: Vec<schedule::Entry> = self
+                .sched
+                .iter()
+                .filter(|e| e.hour == now.hour && e.minute == now.minute && e.on_day(now.wday))
+                .cloned()
+                .collect();
+            for e in due {
+                let key = (ymd, e.hour * 60 + e.minute, e.text.clone());
+                if self.sched_fired.insert(key) {
+                    let kind = if e.is_meal() {
+                        Notice::Bowl
+                    } else {
+                        Notice::Clock
+                    };
+                    self.announce(kind, "Lịch nhắc", &e.text);
+                }
+            }
+            self.sched_fired.retain(|k| k.0 == ymd);
+        }
+
+        if self.alerts && sec % 30 == 1 {
+            let pw = sys::battery();
+            if let Some((ac, pct)) = pw {
+                if ac {
+                    self.batt_warned = 100;
+                    if self.last_power.is_some_and(|(was_ac, _)| !was_ac) && self.shown {
+                        if let Some(p) = self.lead() {
+                            p.say("Được sạc rồi, sướng quá!");
+                            p.cheer(5.0);
+                            p.jump();
+                        }
+                    }
+                } else {
+                    for level in [20u8, 10] {
+                        if pct <= level && self.batt_warned > level {
+                            self.batt_warned = level;
+                            let msg = format!("Pin còn {}%, cắm sạc đi bạn ơi!", pct);
+                            self.announce(Notice::Battery, "Pin yếu", &msg);
+                            break;
+                        }
+                    }
+                }
+            }
+            self.last_power = pw;
+        }
+        if self.alerts && sec % 10 == 3 {
+            let online = self.net.online();
+            if let (Some(was), Some(is)) = (self.last_online, online) {
+                if was && !is {
+                    for p in &mut self.pets {
+                        p.sad_timer = 60 * 60 * 3;
+                    }
+                    if self.shown {
+                        if let Some(p) = self.lead() {
+                            p.say("Mất mạng rồi... buồn ghê");
+                        }
+                    }
+                } else if !was && is {
+                    for p in &mut self.pets {
+                        p.sad_timer = 0;
+                        p.cheer(3.0);
+                    }
+                    if self.shown {
+                        if let Some(p) = self.lead() {
+                            p.say("Có mạng lại rồi!");
+                            p.jump();
+                            p.spawn_heart();
+                        }
+                    }
+                }
+            }
+            if online.is_some() {
+                self.last_online = online;
+            }
+        }
+
+        // Lời chúc ngày lễ: một lần mỗi ngày.
+        if self.shown && self.greeted != now.ymd() {
+            let msg = if sys::is_tet(&now) {
+                Some((Notice::Lixi, "Chúc mừng năm mới! An khang thịnh vượng!"))
+            } else if now.month == 12 && (now.day == 24 || now.day == 25) {
+                Some((Notice::Lixi, "Giáng sinh vui vẻ!"))
+            } else if now.month == 1 && now.day == 1 {
+                Some((Notice::Lixi, "Chúc mừng năm mới!"))
+            } else {
+                None
+            };
+            self.greeted = now.ymd();
+            if let Some((k, m)) = msg {
+                if let Some(p) = self.lead() {
+                    p.notify(k, m);
+                }
+            }
+        }
+
+        if sec % 60 == 30 {
+            self.auto_weather(&now);
+            // Lưu chỉ số của con đầu tiên.
+            if let Some(p) = self.pets.iter().find(|p| p.parent.is_none()) {
+                sys::set_setting("Hunger", p.hunger as u32);
+                sys::set_setting("Joy", p.joy as u32);
+            }
+        }
+    }
+
     fn tick(&mut self) {
         self.tick += 1;
         let t = self.tick;
@@ -367,6 +593,7 @@ impl App {
         }
         if t % 60 == 0 {
             self.timers();
+            self.checks();
         }
         if !self.shown {
             return; // đang ẩn: nghỉ cho nhẹ máy
@@ -393,6 +620,20 @@ impl App {
             self.minute = m;
         }
 
+        if let Some(b) = &mut self.ball {
+            b.update();
+        }
+        // Bóng nằm yên 3 phút thì tự cất.
+        if self.ball.as_ref().is_some_and(|b| b.still > 60 * 180) {
+            self.ball = None;
+        }
+        let ball_info = self.ball.as_ref().map(|b| BallInfo {
+            cx: b.cx(),
+            cy: b.cy(),
+            r: b.r(),
+        });
+        let now = sys::now();
+        let tet = sys::is_tet(&now);
         let infos = self.infos();
         let mut events = Vec::new();
         {
@@ -406,6 +647,9 @@ impl App {
                 hour: self.hour,
                 minute: self.minute,
                 chat: self.chat,
+                weather: self.weather,
+                tet,
+                ball: ball_info,
             };
             for p in &mut self.pets {
                 if let Some(e) = p.update(&world) {
@@ -416,11 +660,19 @@ impl App {
         for e in events {
             match e {
                 Event::SpawnBaby(pid) => self.add_baby(pid),
+                Event::KickBall(vx, vy) => {
+                    if let Some(b) = &mut self.ball {
+                        b.kick(vx, vy);
+                    }
+                }
             }
         }
         self.social();
         for p in &mut self.pets {
             p.render();
+        }
+        if let Some(b) = &mut self.ball {
+            b.render();
         }
     }
 
@@ -511,7 +763,13 @@ unsafe fn make_icon() -> HICON {
     let mut cv = draw::Canvas::new(buf, size, size, 2);
     cv.ox = 2;
     cv.oy = 6;
-    draw::front(&mut cv, &draw::LEGS_A, false, draw::Eyes::Open(0), draw::Mouth::None);
+    draw::front(
+        &mut cv,
+        &draw::LEGS_A,
+        false,
+        draw::Eyes::Open(0),
+        draw::Mouth::None,
+    );
     let mask = CreateBitmap(size, size, 1, 1, null());
     let ii = ICONINFO {
         fIcon: 1,
@@ -589,7 +847,13 @@ fn add_size_menu(m: &mut MenuBuilder, base: i32) {
     }
 }
 
-fn add_color_menu(m: &mut MenuBuilder, base_id: i32, current: Option<usize>, with_random: bool, title: &str) {
+fn add_color_menu(
+    m: &mut MenuBuilder,
+    base_id: i32,
+    current: Option<usize>,
+    with_random: bool,
+    title: &str,
+) {
     unsafe {
         let mut sub = MenuBuilder::new();
         for (i, (name, _, _)) in draw::COLORS.iter().enumerate() {
@@ -598,7 +862,12 @@ fn add_color_menu(m: &mut MenuBuilder, base_id: i32, current: Option<usize>, wit
         if with_random {
             sub.sep();
             let n = draw::COLORS.len();
-            sub.item(base_id + n as i32, "Mỗi con một màu", true, current == Some(n));
+            sub.item(
+                base_id + n as i32,
+                "Mỗi con một màu",
+                true,
+                current == Some(n),
+            );
         }
         m.submenu(sub, title);
     }
@@ -625,6 +894,42 @@ fn handle_common(cmd: i32, tray: HWND) {
         M_POMO_STOP => {
             with_app(|a| a.pomo_stop());
         }
+        M_SCHED_ON => {
+            with_app(|a| {
+                a.sched_on = !a.sched_on;
+                sys::set_setting("Sched", a.sched_on as u32);
+            });
+        }
+        M_SCHED_EDIT => {
+            with_app(|a| a.edit_schedule());
+        }
+        M_WEATHER_AUTO => {
+            with_app(|a| {
+                a.weather_auto = !a.weather_auto;
+                sys::set_setting("Weather", a.weather_auto as u32);
+                if !a.weather_auto {
+                    a.set_weather(Weather::Clear, 0);
+                }
+            });
+        }
+        M_RAIN_NOW => {
+            with_app(|a| a.set_weather(Weather::Rain, 5));
+        }
+        M_SNOW_NOW => {
+            with_app(|a| a.set_weather(Weather::Snow, 5));
+        }
+        M_CLEAR_NOW => {
+            with_app(|a| a.set_weather(Weather::Clear, 15));
+        }
+        M_ALERTS => {
+            with_app(|a| {
+                a.alerts = !a.alerts;
+                sys::set_setting("Alerts", a.alerts as u32);
+            });
+        }
+        M_BALL_AWAY => {
+            with_app(|a| a.ball = None);
+        }
         c if (M_COLOR_ALL..=M_COLOR_ALL + n_colors).contains(&c) => {
             with_app(|a| a.set_color_mode((c - M_COLOR_ALL) as usize));
         }
@@ -649,23 +954,47 @@ fn handle_common(cmd: i32, tray: HWND) {
 }
 
 unsafe fn show_pet_menu(hwnd: HWND) {
-    let Some((tray, count, is_baby, can_baby, base, color)) = with_app(|a| {
-        let p = a.pets.iter().find(|p| p.hwnd == hwnd)?;
-        let has_baby = a.pets.iter().any(|q| q.parent == Some(p.id));
-        Some((
-            a.tray,
-            a.pets.len(),
-            p.parent.is_some(),
-            p.parent.is_none() && !has_baby && a.pets.len() < MAX_PETS,
-            a.base_size,
-            p.color,
-        ))
-    })
-    .flatten() else {
+    let Some((tray, count, is_baby, can_baby, base, color, status, has_ball, snowy)) =
+        with_app(|a| {
+            let p = a.pets.iter().find(|p| p.hwnd == hwnd)?;
+            let has_baby = a.pets.iter().any(|q| q.parent == Some(p.id));
+            Some((
+                a.tray,
+                a.pets.len(),
+                p.parent.is_some(),
+                p.parent.is_none() && !has_baby && a.pets.len() < MAX_PETS,
+                a.base_size,
+                p.color,
+                p.status_text(),
+                a.ball.is_some(),
+                a.weather == Weather::Snow,
+            ))
+        })
+        .flatten()
+    else {
         return;
     };
 
     let mut m = MenuBuilder::new();
+    m.item(0, &status, false, false);
+    let mut fm = MenuBuilder::new();
+    for (i, f) in FOODS.iter().enumerate() {
+        fm.item(M_FEED + i as i32, f, true, false);
+    }
+    m.submenu(fm, "Cho ăn");
+    m.item(
+        M_BALL,
+        if has_ball {
+            "Cất bóng"
+        } else {
+            "Chơi bóng"
+        },
+        true,
+        false,
+    );
+    m.item(M_DRIVE, "Lái ô tô", true, false);
+    m.item(M_SNOWMAN, "Nặn người tuyết", snowy, false);
+    m.sep();
     let actions: [(i32, &str); 15] = [
         (M_ROCKET, "Bay tên lửa"),
         (M_PARACHUTE, "Nhảy dù"),
@@ -714,6 +1043,11 @@ unsafe fn show_pet_menu(hwnd: HWND) {
         M_SWEEP => Some(Action::Sweep),
         M_SLEEP => Some(Action::Sleep),
         M_BEACH => Some(Action::Beach),
+        M_DRIVE => Some(Action::Drive),
+        M_SNOWMAN => Some(Action::Snowman),
+        c if (M_FEED..M_FEED + FOODS.len() as i32).contains(&c) => {
+            Some(Action::Feed((c - M_FEED) as u8))
+        }
         _ => None,
     };
     if let Some(act) = action {
@@ -739,6 +1073,19 @@ unsafe fn show_pet_menu(hwnd: HWND) {
         }
         M_REMOVE => {
             with_app(|a| a.remove_pet(hwnd));
+        }
+        M_BALL => {
+            with_app(|a| {
+                if a.ball.is_some() {
+                    a.ball = None;
+                } else {
+                    a.spawn_ball(Some(hwnd));
+                    let infos = a.infos();
+                    if let Some(p) = a.pets.iter_mut().find(|p| p.hwnd == hwnd) {
+                        p.command(Action::PlayBall, &a.plats, &infos);
+                    }
+                }
+            });
         }
         c if (M_COLOR_ONE..M_COLOR_ONE + draw::COLORS.len() as i32).contains(&c) => {
             with_app(|a| {
@@ -770,11 +1117,28 @@ unsafe fn show_tray_menu(tray: HWND) {
     }) else {
         return;
     };
+    let Some((sched_on, sched, weather_auto, weather, alerts, has_ball)) = with_app(|a| {
+        a.load_schedule(false);
+        (
+            a.sched_on,
+            a.sched.iter().map(|e| e.label()).collect::<Vec<_>>(),
+            a.weather_auto,
+            a.weather,
+            a.alerts,
+            a.ball.is_some(),
+        )
+    }) else {
+        return;
+    };
     let mut m = MenuBuilder::new();
     m.item(M_ADD, "Thêm một con", count < MAX_PETS, false);
     m.item(
         M_TOGGLE_HIDE,
-        if hidden { "Hiện lại" } else { "Ẩn tất cả" },
+        if hidden {
+            "Hiện lại"
+        } else {
+            "Ẩn tất cả"
+        },
         true,
         false,
     );
@@ -788,21 +1152,67 @@ unsafe fn show_tray_menu(tray: HWND) {
             pm.item(M_POMO_SKIP, "Bỏ qua giai đoạn này", true, false);
             pm.item(M_POMO_STOP, "Dừng", true, false);
         }
-        None => pm.item(M_POMO_START, "Bắt đầu (25 phút làm / 5 phút nghỉ)", true, false),
+        None => pm.item(
+            M_POMO_START,
+            "Bắt đầu (25 phút làm / 5 phút nghỉ)",
+            true,
+            false,
+        ),
     }
-    m.submenu(pm, if pomo.is_some() { "Pomodoro (đang chạy)" } else { "Pomodoro" });
+    m.submenu(
+        pm,
+        if pomo.is_some() {
+            "Pomodoro (đang chạy)"
+        } else {
+            "Pomodoro"
+        },
+    );
 
     let mut rm = MenuBuilder::new();
     for (i, mins) in REMIND_CHOICES.iter().enumerate() {
-        let label = if *mins == 0 { "Tắt".to_string() } else { format!("Mỗi {} phút", mins) };
+        let label = if *mins == 0 {
+            "Tắt".to_string()
+        } else {
+            format!("Mỗi {} phút", mins)
+        };
         rm.item(M_REMIND + i as i32, &label, true, remind == *mins);
     }
     m.submenu(rm, "Nhắc nghỉ ngơi");
 
+    let mut sm = MenuBuilder::new();
+    sm.item(M_SCHED_ON, "Bật lịch nhắc", true, sched_on);
+    sm.sep();
+    if sched.is_empty() {
+        sm.item(0, "(chưa có lời nhắc nào)", false, false);
+    }
+    for label in sched.iter().take(12) {
+        sm.item(0, label, false, false);
+    }
+    sm.sep();
+    sm.item(M_SCHED_EDIT, "Sửa lịch nhắc...", true, false);
+    m.submenu(sm, "Lịch nhắc (ăn trưa, giải lao...)");
+
+    let mut wm = MenuBuilder::new();
+    wm.item(M_WEATHER_AUTO, "Tự đổi thời tiết", true, weather_auto);
+    wm.sep();
+    wm.item(M_RAIN_NOW, "Cho mưa ngay", true, weather == Weather::Rain);
+    wm.item(M_SNOW_NOW, "Cho tuyết rơi", true, weather == Weather::Snow);
+    wm.item(M_CLEAR_NOW, "Trời quang", true, weather == Weather::Clear);
+    m.submenu(wm, "Thời tiết");
+    m.item(M_ALERTS, "Báo pin yếu / mất mạng", true, alerts);
+    if has_ball {
+        m.item(M_BALL_AWAY, "Cất bóng", true, false);
+    }
+
     m.item(M_CHAT, "Bong bóng chat", true, chat);
     add_color_menu(&mut m, M_COLOR_ALL, Some(color_mode), true, "Màu sắc");
     add_size_menu(&mut m, base);
-    m.item(M_AUTOSTART, "Khởi động cùng Windows", true, sys::autostart_enabled());
+    m.item(
+        M_AUTOSTART,
+        "Khởi động cùng Windows",
+        true,
+        sys::autostart_enabled(),
+    );
     m.sep();
     m.item(M_QUIT, "Thoát", true, false);
     let cmd = m.show(tray);
@@ -845,6 +1255,51 @@ unsafe extern "system" fn pet_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             // Chỉ là hoạt ảnh "ăn" — không đọc, không sửa, không xoá file.
             DragFinish(wp as HDROP);
             with_pet(hwnd, |p| p.start_eat());
+            0
+        }
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+unsafe extern "system" fn ball_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN => {
+            with_app(|a| {
+                if let Some(b) = &mut a.ball {
+                    b.begin_drag();
+                }
+            });
+            SetCapture(hwnd);
+            0
+        }
+        WM_MOUSEMOVE => {
+            with_app(|a| {
+                if let Some(b) = &mut a.ball {
+                    b.drag_move();
+                }
+            });
+            0
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            with_app(|a| {
+                if let Some(b) = &mut a.ball {
+                    b.end_drag();
+                }
+            });
+            if msg == WM_LBUTTONUP {
+                ReleaseCapture();
+            }
+            0
+        }
+        WM_RBUTTONUP => {
+            let tray = with_app(|a| a.tray);
+            if let Some(tray) = tray {
+                let mut m = MenuBuilder::new();
+                m.item(M_BALL_AWAY, "Cất bóng", true, false);
+                let cmd = m.show(tray);
+                handle_common(cmd, tray);
+            }
             0
         }
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
@@ -929,12 +1384,32 @@ unsafe fn snapshot(path: &str) {
         (State::Beach, 5, false, false),
         (State::Notice, 0, false, false),
         (State::Notice, 1, false, false),
+        (State::Notice, 2, false, false),
+        (State::Notice, 3, false, false),
+        (State::Notice, 4, false, false),
+        (State::Notice, 5, false, false),
+        n(State::Drive),
+        n(State::PlayBall),
+        n(State::Snowman),
+        (State::Eat, 1, false, false),
+        (State::Eat, 3, false, false),
+        n(State::Idle),
     ];
     let cols = 6;
     let (mut tw, mut th) = (0, 0);
     let mut tiles = Vec::new();
+    let total = poses.len();
     for (i, (st, phase, night, heavy)) in poses.into_iter().enumerate() {
         p.set_color(i % draw::COLORS.len());
+        // Ba ô cuối: mưa, tuyết, buồn.
+        p.set_weather(match total - i {
+            4 | 3 => Weather::Rain,
+            2 => Weather::Snow,
+            _ => Weather::Clear,
+        });
+        if total - i == 1 {
+            p.joy = 10.0;
+        }
         let (w, h, buf) = p.snapshot(st, phase, night, heavy);
         tw = w;
         th = h;
@@ -956,7 +1431,11 @@ unsafe fn snapshot(path: &str) {
     let mut sheet = vec![0xFF20_2024u32; (sw * sh) as usize];
     for (i, buf) in tiles.iter().enumerate() {
         let (ox, oy) = ((i % cols) as i32 * tw, (i / cols) as i32 * th);
-        let bg = if (i % cols + i / cols) % 2 == 0 { 0xFF20_2024 } else { 0xFF2A_2A30 };
+        let bg = if (i % cols + i / cols) % 2 == 0 {
+            0xFF20_2024
+        } else {
+            0xFF2A_2A30
+        };
         for y in 0..th {
             for x in 0..tw {
                 let c = buf[(y * tw + x) as usize];
@@ -1028,9 +1507,14 @@ fn main() {
         let icon = make_icon();
         let pet_cls = wide(PET_CLASS);
         let tray_cls = wide(TRAY_CLASS);
+        let ball_cls = wide(ball::BALL_CLASS);
         for (cls, proc_) in [
-            (&pet_cls, pet_wndproc as unsafe extern "system" fn(_, _, _, _) -> _),
+            (
+                &pet_cls,
+                pet_wndproc as unsafe extern "system" fn(_, _, _, _) -> _,
+            ),
             (&tray_cls, tray_wndproc),
+            (&ball_cls, ball_wndproc),
         ] {
             let wc = WNDCLASSW {
                 style: 0,
@@ -1105,8 +1589,28 @@ fn main() {
             remind_next: Instant::now() + Duration::from_secs(remind_min as u64 * 60),
             pomo: None,
             tip: "Desktop Pet".to_string(),
+            weather: Weather::Clear,
+            weather_auto: sys::get_setting("Weather", 1) != 0,
+            weather_until: Instant::now() + Duration::from_secs(120),
+            ball: None,
+            sched_on: sys::get_setting("Sched", 1) != 0,
+            sched: Vec::new(),
+            sched_mtime: None,
+            sched_fired: HashSet::new(),
+            alerts: sys::get_setting("Alerts", 1) != 0,
+            last_power: None,
+            batt_warned: 100,
+            net: net::Net::new(),
+            last_online: None,
+            greeted: 0,
+            seconds: 0,
         };
+        app.load_schedule(true);
         app.add_pet();
+        if let Some(p) = app.pets.first_mut() {
+            p.hunger = (sys::get_setting("Hunger", 30) as f32).clamp(0.0, 100.0);
+            p.joy = (sys::get_setting("Joy", 70) as f32).clamp(0.0, 100.0);
+        }
         app.tray_icon(NIM_ADD);
         APP.with(|c| *c.borrow_mut() = Some(app));
 

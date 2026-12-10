@@ -112,6 +112,18 @@ pub const BUBBLE_SHAPE: [&str; 3] = [".#.", "#.#", ".#."];
 /// Biểu tượng trên biển nhắc (5x5). g = kính, w = nước, R = đỏ, G = lá.
 pub const ICON_GLASS: [&str; 5] = ["g...g", "g...g", "gwwwg", "gwwwg", ".ggg."];
 pub const ICON_TOMATO: [&str; 5] = ["..G..", ".GRG.", "RRRRR", "RRRRR", ".RRR."];
+pub const ICON_BOWL: [&str; 5] = [".W.W.", "WWWWW", "RRRRR", ".RRR.", "..R.."];
+pub const ICON_CLOCK: [&str; 5] = [".KKK.", "KWKWK", "KWKKK", "KWWWK", ".KKK."];
+pub const ICON_BATTERY: [&str; 5] = ["..K..", ".KKK.", ".K.K.", ".KRK.", ".KKK."];
+pub const ICON_LIXI: [&str; 5] = ["RRRRR", "RRYRR", "RYYYR", "RRYRR", "RRRRR"];
+
+/// Màu ô tô (thân, theo chỉ số).
+pub const CAR_COLORS: [u32; 4] = [RED, CAP, 0xFFF2_C14E, GREEN];
+pub const GLASS: u32 = 0xFFB8_E4FF;
+pub const SNOW: u32 = 0xFFFA_FAFF;
+pub const RAIN: u32 = 0xFF8F_C8F5;
+pub const CLOUD_DARK: u32 = 0xFF7A_808C;
+pub const CARROT: u32 = 0xFFFF_8A2A;
 
 const DIGITS: [[&str; 5]; 10] = [
     ["###", "#.#", "#.#", "#.#", "###"],
@@ -391,6 +403,15 @@ pub fn side(cv: &mut Canvas, frame: usize, flip: bool, eye_open: bool) {
     cv.bcell(SIDE_EYE_COL, 3, EYE, flip);
 }
 
+/// Thân nhìn nghiêng không có chân (ngồi trong ô tô).
+pub fn side_body(cv: &mut Canvas, flip: bool, eye_open: bool) {
+    cv.sprite(&SIDE, 0, flip);
+    if eye_open {
+        cv.bcell(SIDE_EYE_COL, 2, EYE, flip);
+    }
+    cv.bcell(SIDE_EYE_COL, 3, EYE, flip);
+}
+
 /// Giơ tay (phải, hoặc trái nếu `left`).
 pub fn arm(cv: &mut Canvas, left: bool, up: bool) {
     for (c, r) in [(12, 4), (13, 4), (12, 5), (13, 5)] {
@@ -479,7 +500,12 @@ pub fn parachute(cv: &mut Canvas) {
     let top_y = BODY_Y * s + s / 2;
     let px = |gx: i32| (ox + gx) * s;
     cv.line((px(1), bottom), (BODY_X * s + s / 2, arm_y), ROPE, t);
-    cv.line((px(cw - 1), bottom), ((BODY_X + 13) * s + s / 2, arm_y), ROPE, t);
+    cv.line(
+        (px(cw - 1), bottom),
+        ((BODY_X + 13) * s + s / 2, arm_y),
+        ROPE,
+        t,
+    );
     cv.line((px(7), bottom), ((BODY_X + 3) * s, top_y), ROPE, t);
     cv.line((px(cw - 7), bottom), ((BODY_X + 11) * s, top_y), ROPE, t);
     for gy in 0..rows {
@@ -544,7 +570,10 @@ pub fn paper(cv: &mut Canvas, size: i32) {
 /// Biển báo giờ giơ trên đầu: "HH:00".
 pub fn sign(cv: &mut Canvas, hour: i32) {
     let text = format!("{:02}:00", hour);
-    let widths: Vec<i32> = text.chars().map(|ch| if ch == ':' { 1 } else { 3 }).collect();
+    let widths: Vec<i32> = text
+        .chars()
+        .map(|ch| if ch == ':' { 1 } else { 3 })
+        .collect();
     let tw: i32 = widths.iter().sum::<i32>() + widths.len() as i32 - 1;
     let (bw, bh) = (tw + 4, 9);
     let bx = BODY_X + 7 - bw / 2;
@@ -631,7 +660,11 @@ pub fn sand(cv: &mut Canvas, wx_cells: i32, alpha: f32) {
     }
     for gx in 1..GW - 1 {
         let fade = edge_fade(gx) * alpha;
-        let top = if (6..GW - 6).contains(&gx) { FLOOR_ROW - 1 } else { FLOOR_ROW };
+        let top = if (6..GW - 6).contains(&gx) {
+            FLOOR_ROW - 1
+        } else {
+            FLOOR_ROW
+        };
         for gy in top..FLOOR_ROW + 3 {
             let dark = hash2(gx + wx_cells, gy) % 7 == 0;
             cv.cell_a(gx, gy, if dark { SAND_DARK } else { SAND }, fade);
@@ -674,7 +707,11 @@ pub fn chair(cv: &mut Canvas, alpha: f32) {
     }
     for gy in top + 1..FLOOR_ROW - 2 {
         for gx in l + 1..r {
-            let c = if ((gx - l - 1) / 2) % 2 == 0 { CAP } else { WHITE };
+            let c = if ((gx - l - 1) / 2) % 2 == 0 {
+                CAP
+            } else {
+                WHITE
+            };
             cv.cell_a(gx, gy, c, alpha);
         }
     }
@@ -797,7 +834,11 @@ pub fn beach_scene(cv: &mut Canvas, p: &BeachPose) {
             sand(cv, p.wx_cells, p.sand);
             let oy = cv.oy;
             cv.oy += (p.sink * s as f32) as i32;
-            let frame = if p.phase == 1 { 0 } else { ((t / 6) % 4) as usize };
+            let frame = if p.phase == 1 {
+                0
+            } else {
+                ((t / 6) % 4) as usize
+            };
             side(cv, frame, p.flip, !p.blink);
             if p.phase == 1 {
                 swim_arm(cv, p.flip, (t / 10) as i32);
@@ -822,7 +863,13 @@ pub fn beach_scene(cv: &mut Canvas, p: &BeachPose) {
                 sunglasses(cv, 1);
                 coconut(cv, p.sip);
             } else {
-                front(cv, &LEGS_A, false, if p.blink { Eyes::Closed } else { Eyes::Open(0) }, Mouth::None);
+                front(
+                    cv,
+                    &LEGS_A,
+                    false,
+                    if p.blink { Eyes::Closed } else { Eyes::Open(0) },
+                    Mouth::None,
+                );
                 arm(cv, false, (t / 10) % 2 == 0);
             }
         }
@@ -850,6 +897,10 @@ pub fn notice_sign(cv: &mut Canvas, icon: &[&str; 5]) {
                 b'w' => SEA_LIGHT,
                 b'R' => RED,
                 b'G' => GREEN,
+                b'W' => WHITE,
+                b'K' => EYE,
+                b'Y' => YELLOW,
+                b'b' => BROWN,
                 _ => continue,
             };
             cv.cell(bx + 2 + c as i32, by + 2 + r as i32, color);
@@ -860,7 +911,11 @@ pub fn notice_sign(cv: &mut Canvas, icon: &[&str; 5]) {
 /// Tư thế nhắc nhở: giơ biển, vẫy tay, miệng mở.
 pub fn notice_scene(cv: &mut Canvas, icon: &[&str; 5], tick: u64, blink: bool) {
     let eyes = if blink { Eyes::Closed } else { Eyes::Open(0) };
-    let mouth = if (tick / 15) % 2 == 0 { Mouth::Open } else { Mouth::Line };
+    let mouth = if (tick / 15) % 2 == 0 {
+        Mouth::Open
+    } else {
+        Mouth::Line
+    };
     let hop = (tick / 20) % 4 == 0;
     if hop {
         cv.oy -= cv.s;
@@ -871,5 +926,191 @@ pub fn notice_scene(cv: &mut Canvas, icon: &[&str; 5], tick: u64, blink: bool) {
     notice_sign(cv, icon);
     if hop {
         cv.oy += cv.s;
+    }
+}
+
+// ---------- Ô tô ----------
+
+/// Ô tô mui trần (nhìn nghiêng, quay sang phải), toạ độ theo ô thân: cột -4..17, hàng 3..9.
+/// C = thân xe, D = viền tối, g = kính chắn gió, Y = đèn, K = lốp, h = mâm.
+const CAR: [&str; 7] = [
+    "....................gg..",
+    "...................ggg..",
+    "..CCCCCCCCCCCCCCCCCCCCC.",
+    ".CCCCCCCCCCCCCCCCCCCCCCY",
+    ".CDDDDCCCCCCCCCCDDDDCCCC",
+    "..KKKK..........KKKK....",
+    "..KKKK..........KKKK....",
+];
+
+/// Vẽ ô tô quanh thân (vẽ SAU thân để che nửa dưới). `spin` = khung quay bánh.
+pub fn car(cv: &mut Canvas, flip: bool, spin: u64, color: u32) {
+    let dark = darken(darken(color));
+    for (r, row) in CAR.iter().enumerate() {
+        for (c, ch) in row.bytes().enumerate() {
+            let col = match ch {
+                b'C' => color,
+                b'D' => dark,
+                b'g' => GLASS,
+                b'Y' => YELLOW,
+                b'K' => EYE,
+                _ => continue,
+            };
+            cv.bcell(c as i32 - 4, r as i32 + 3, col, flip);
+        }
+    }
+    // Mâm bánh xe xoay: một chấm xám chạy vòng.
+    let spots = [(0, 0), (1, 0), (1, 1), (0, 1)];
+    let (dx, dy) = spots[(spin % 4) as usize];
+    for wheel in [-2, 10] {
+        cv.bcell(wheel + dx, 8 + dy, GRAY, flip);
+    }
+}
+
+// ---------- Đồ ăn ----------
+
+/// Món ăn cầm trước miệng, bị cắn dần (`left` = số cột còn lại, 0..4).
+pub fn food(cv: &mut Canvas, kind: u8, left: i32) {
+    const BREAD: [&str; 4] = ["bbbb", "bccb", "bccb", "bbbb"];
+    const FISHF: [&str; 4] = ["....", "Fff.", "FFFF", "Fff."];
+    const ICE: [&str; 4] = [".PP.", "PPPP", ".SS.", "..S."];
+    const RICE: [&str; 4] = ["WWWW", "RRRR", ".RR.", "...."];
+    let rows = match kind {
+        0 => &BREAD,
+        1 => &FISHF,
+        2 => &ICE,
+        _ => &RICE,
+    };
+    for (r, row) in rows.iter().enumerate() {
+        for (c, ch) in row.bytes().enumerate() {
+            if c as i32 >= left {
+                continue;
+            }
+            let col = match ch {
+                b'b' => BROWN,
+                b'c' => STRAW,
+                b'F' => FISH,
+                b'f' => darken(FISH),
+                b'P' => PINK,
+                b'S' => STRAW,
+                b'W' => WHITE,
+                b'R' => RED,
+                _ => continue,
+            };
+            cv.bcell(5 + c as i32, 5 + r as i32, col, false);
+        }
+    }
+}
+
+// ---------- Thời tiết ----------
+
+/// Ô nhỏ che trên đầu khi trời mưa.
+pub fn small_umbrella(cv: &mut Canvas, flip: bool) {
+    let half: i32 = 9;
+    for r in 0..4 {
+        for dx in -half..=half {
+            let fx = dx as f32 / (half as f32 + 0.5);
+            let fy = (4.0 - r as f32 - 0.5) / 4.0;
+            if fx * fx + fy * fy > 1.0 {
+                continue;
+            }
+            let mut c = if (dx.abs() / 3) % 2 == 0 { CAP } else { WHITE };
+            if r == 3 {
+                c = darken(c);
+            }
+            cv.bcell(7 + dx, -8 + r, c, flip);
+        }
+    }
+    cv.bcell(7, -9, BROWN, flip);
+    for r in -4..0 {
+        cv.bcell(7, r, BROWN, flip);
+    }
+}
+
+/// Mũ len + khăn quàng khi có tuyết.
+pub fn beanie(cv: &mut Canvas, flip: bool, dy: i32) {
+    const HAT: [&str; 4] = [
+        "......W.......",
+        ".....RRR......",
+        "....RRRRR.....",
+        "...WWWWWWW....",
+    ];
+    for (r, row) in HAT.iter().enumerate() {
+        for (c, ch) in row.bytes().enumerate() {
+            let col = match ch {
+                b'R' => RED,
+                b'W' => WHITE,
+                _ => continue,
+            };
+            cv.bcell(c as i32, r as i32 - 3 + dy, col, flip);
+        }
+    }
+    for c in 2..12 {
+        cv.bcell(c, 6 + dy, RED, flip);
+    }
+    cv.bcell(3, 7 + dy, RED, flip);
+    cv.bcell(3, 8 + dy, darken(RED), flip);
+}
+
+/// Người tuyết cạnh con vật, nặn dần qua 3 giai đoạn.
+pub fn snowman(cv: &mut Canvas, stage: i32) {
+    let f = FLOOR_ROW;
+    let ball = |cv: &mut Canvas, cx: f32, cy: f32, r: f32| {
+        for gy in (cy - r) as i32..=(cy + r) as i32 {
+            for gx in (cx - r) as i32..=(cx + r) as i32 {
+                let (dx, dy) = (gx as f32 + 0.5 - cx, gy as f32 + 0.5 - cy);
+                if dx * dx + dy * dy <= r * r {
+                    let c = if dx > r * 0.4 { ZCOL } else { SNOW };
+                    cv.cell(gx, gy, c);
+                }
+            }
+        }
+    };
+    if stage >= 1 {
+        ball(cv, 33.0, f as f32 - 3.0, 3.2);
+    }
+    if stage >= 2 {
+        ball(cv, 33.0, f as f32 - 8.0, 2.4);
+        cv.cell(33, f - 8, EYE);
+        cv.cell(33, f - 7, EYE);
+        for (x, y) in [(30, f - 9), (29, f - 10), (36, f - 9), (37, f - 10)] {
+            cv.cell(x, y, BROWN);
+        }
+    }
+    if stage >= 3 {
+        ball(cv, 33.0, f as f32 - 12.0, 1.8);
+        cv.cell(32, f - 13, EYE);
+        cv.cell(34, f - 13, EYE);
+        cv.cell(33, f - 12, CARROT);
+        cv.cell(34, f - 12, CARROT);
+        for x in 31..36 {
+            cv.cell(x, f - 14, EYE);
+        }
+        for x in 32..35 {
+            cv.cell(x, f - 15, EYE);
+        }
+    }
+}
+
+/// Mây đen phía trên đầu khi mưa.
+pub fn rain_cloud(cv: &mut Canvas, tick: u64) {
+    const CL: [&str; 4] = [
+        "....####......",
+        "..########.##.",
+        ".#############",
+        "..##########..",
+    ];
+    let drift = ((tick / 40) % 3) as i32 - 1;
+    for (r, row) in CL.iter().enumerate() {
+        for (c, ch) in row.bytes().enumerate() {
+            if ch == b'#' {
+                let col = if r == 3 {
+                    darken(CLOUD_DARK)
+                } else {
+                    CLOUD_DARK
+                };
+                cv.cell(BODY_X + c as i32 + drift, 1 + r as i32, col);
+            }
+        }
     }
 }

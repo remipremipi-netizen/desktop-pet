@@ -92,8 +92,19 @@ impl Bubble {
 
             // Đo chữ (tự xuống dòng nếu quá rộng).
             let max_w = font_px * 15;
-            let mut rc = RECT { left: 0, top: 0, right: max_w, bottom: 0 };
-            DrawTextW(dc, tw16.as_ptr(), tw16.len() as i32, &mut rc, fmt | DT_CALCRECT);
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: max_w,
+                bottom: 0,
+            };
+            DrawTextW(
+                dc,
+                tw16.as_ptr(),
+                tw16.len() as i32,
+                &mut rc,
+                fmt | DT_CALCRECT,
+            );
             let (tw, th) = (rc.right.max(1), rc.bottom.max(1));
 
             // Lưới ô: viền 1 ô, đệm ngang/dọc, đuôi 2 ô ở dưới.
@@ -129,7 +140,11 @@ impl Bubble {
                         continue;
                     }
                     let edge = i == 0 || j == 0 || i == cw - 1 || j == chb - 1;
-                    let c = if edge || inner_corners.contains(&(i, j)) { BORDER } else { FILL };
+                    let c = if edge || inner_corners.contains(&(i, j)) {
+                        BORDER
+                    } else {
+                        FILL
+                    };
                     cell(i, j, c);
                 }
             }
@@ -145,7 +160,12 @@ impl Bubble {
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, 0x001E_1E1E);
             let top = u + ((inner_h * u) - th) / 2;
-            let mut trc = RECT { left: u, top, right: w - u, bottom: top + th };
+            let mut trc = RECT {
+                left: u,
+                top,
+                right: w - u,
+                bottom: top + th,
+            };
             DrawTextW(dc, tw16.as_ptr(), tw16.len() as i32, &mut trc, fmt);
             GdiFlush();
             // GDI để alpha = 0 ở chỗ có chữ: trong lòng bong bóng thì làm đục lại.
@@ -164,7 +184,11 @@ impl Bubble {
             let cls = wide(BUBBLE_CLASS);
             let title = wide("");
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                WS_EX_LAYERED
+                    | WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT,
                 cls.as_ptr(),
                 title.as_ptr(),
                 WS_POPUP,
@@ -207,7 +231,10 @@ impl Bubble {
             let x = (cx - self.w / 2).clamp(mon.left, (mon.right - self.w).max(mon.left));
             let y = (bottom - self.h).max(mon.top);
             let pos = POINT { x, y };
-            let size = SIZE { cx: self.w, cy: self.h };
+            let size = SIZE {
+                cx: self.w,
+                cy: self.h,
+            };
             let src = POINT { x: 0, y: 0 };
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
@@ -215,7 +242,17 @@ impl Bubble {
                 SourceConstantAlpha: 255,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
-            UpdateLayeredWindow(self.hwnd, null_mut(), &pos, &size, self.dc, &src, 0, &blend, ULW_ALPHA);
+            UpdateLayeredWindow(
+                self.hwnd,
+                null_mut(),
+                &pos,
+                &size,
+                self.dc,
+                &src,
+                0,
+                &blend,
+                ULW_ALPHA,
+            );
             if !self.shown {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                 SetWindowPos(
