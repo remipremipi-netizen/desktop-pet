@@ -8,6 +8,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::DragAcceptFiles;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::bubble::Bubble;
 use crate::draw::*;
 use crate::sys::{self, plat_ok, Plat};
 
@@ -39,7 +40,48 @@ pub enum State {
     Coffee,
     Sneeze,
     Sign,
+    /// Chuyến đi biển (xem `update_beach`).
+    Beach,
+    /// Giơ biển nhắc (nghỉ ngơi / Pomodoro).
+    Notice,
 }
+
+/// Loại biển nhắc.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Notice {
+    Water,
+    Tomato,
+}
+
+// ---------- Câu nói ----------
+
+const SAY_CLICK: &[&str] = &[
+    "Hi hi!",
+    "Nhột quá!",
+    "Chào bạn!",
+    "Bế mình đi!",
+    "Yêu bạn nhất!",
+    "Hehe~",
+    "Gọi mình hả?",
+];
+const SAY_DIZZY: &[&str] = &["Chóng mặt quá...", "Ối giời ơi!", "Nhẹ tay thôi mà!"];
+const SAY_EAT: &[&str] = &["Măm măm!", "Ngon quá!", "Còn nữa không?"];
+const SAY_SLEEP: &[&str] = &["Buồn ngủ quá...", "Ngủ một chút nhé~"];
+const SAY_MUSIC: &[&str] = &["Nhạc hay ghê!", "Quẩy lên nào!", "La la la~"];
+const SAY_HOT: &[&str] = &["Nóng quá!", "Máy đang mệt đó...", "Phù, nặng ghê!"];
+const SAY_FISH: &[&str] = &["Được con cá to!", "Câu được rồi!"];
+const SAY_GREET: &[&str] = &["Chào cậu!", "Hế lô!", "Đi chơi không?"];
+const SAY_IDLE: &[&str] = &[
+    "Hôm nay bạn thế nào?",
+    "Mình đi dạo đây~",
+    "Uống nước chưa đó?",
+    "Làm việc chăm chỉ ghê!",
+    "Chán quá, chơi với mình đi!",
+];
+const SAY_MORNING: &[&str] = &["Chào buổi sáng!", "Sáng nay ăn gì chưa?"];
+const SAY_NOON: &[&str] = &["Đói bụng quá...", "Trưa rồi, đi ăn thôi!"];
+const SAY_EVENING: &[&str] = &["Tối rồi, nghỉ ngơi thôi~", "Hôm nay vất vả rồi!"];
+const SAY_NIGHT: &[&str] = &["Khuya rồi, đi ngủ đi bạn!", "Oáp... buồn ngủ ghê."];
 
 /// Con vật đang đứng trên gì.
 #[derive(Clone, Copy, PartialEq)]
@@ -79,6 +121,7 @@ pub enum Action {
     Wave,
     Sweep,
     Sleep,
+    Beach,
 }
 
 pub enum Event {
@@ -103,6 +146,7 @@ pub struct World<'a> {
     pub night: bool,
     pub hour: i32,
     pub minute: i32,
+    pub chat: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -118,6 +162,7 @@ enum PKind {
     Fish,
     Cloud,
     Steam,
+    Bubble,
 }
 
 struct Particle {
@@ -173,10 +218,24 @@ pub struct Pet {
     drag_vx: f32,
     drag_vy: f32,
     drag_moved: bool,
+    /// Chỉ số màu trong `COLORS`.
+    pub color: usize,
+    beach_trip: bool,
+    water: f32,
+    sand: f32,
+    castle: i32,
+    notice_icon: Notice,
+    pending: Option<(Notice, String)>,
+    bubble: Option<Bubble>,
+    say_timer: i32,
+    chat: bool,
+    chat_cd: i32,
+    visible: bool,
 }
 
 impl Drop for Pet {
     fn drop(&mut self) {
+        self.bubble = None;
         unsafe {
             DestroyWindow(self.hwnd);
             DeleteDC(self.mem_dc);
@@ -188,7 +247,16 @@ impl Drop for Pet {
 const GRAVITY: f32 = 0.45;
 
 impl Pet {
-    pub fn new(id: u32, parent: Option<u32>, scale: i32, cx: f32, feet: f32, seed: u64, show: bool) -> Pet {
+    pub fn new(
+        id: u32,
+        parent: Option<u32>,
+        scale: i32,
+        cx: f32,
+        feet: f32,
+        seed: u64,
+        show: bool,
+        color: usize,
+    ) -> Pet {
         unsafe {
             let (w, h) = (GW * scale, GH * scale);
             let hinst = GetModuleHandleW(null());
@@ -259,6 +327,18 @@ impl Pet {
                 drag_vx: 0.0,
                 drag_vy: 0.0,
                 drag_moved: false,
+                color,
+                beach_trip: false,
+                water: 0.0,
+                sand: 0.0,
+                castle: 0,
+                notice_icon: Notice::Water,
+                pending: None,
+                bubble: None,
+                say_timer: 0,
+                chat: true,
+                chat_cd: 900,
+                visible: show,
             };
             pet.render();
             if show {
@@ -352,7 +432,9 @@ impl Pet {
                 | Read
                 | Coffee
                 | Sign
+                | Notice
         ) || (self.state == State::Sneeze && self.phase == 0)
+            || (self.state == State::Beach && self.phase >= 1)
     }
 
     /// Đang rảnh (có thể chào hỏi / bị đuổi).
@@ -400,6 +482,63 @@ impl Pet {
         let vx = self.randf(-0.3, 0.3);
         let vy = -0.8 * self.sf();
         self.spawn(PKind::Heart, hx, hy, vx, vy, 60);
+    }
+
+    // ---------- Bong bóng chat ----------
+
+    /// Hiện bong bóng với `text` (luôn hiện, kể cả khi tắt chat: dùng cho nhắc nhở).
+    pub fn say(&mut self, text: &str) {
+        self.bubble = None;
+        let font_px = (self.scale * 4 + 2).max(12);
+        self.bubble = Bubble::new(text, font_px, (self.scale * 2 / 3).max(1));
+        let n = text.chars().count() as i32;
+        self.say_timer = (150 + n * 6).min(480);
+    }
+
+    fn pick<'a>(&mut self, list: &[&'a str]) -> &'a str {
+        let k = self.rand(0, list.len() as i32) as usize;
+        list[k]
+    }
+
+    /// Nói ngay (khi được tương tác), nếu bật chat.
+    fn chat_now(&mut self, list: &[&str]) {
+        if self.chat {
+            let t = self.pick(list);
+            self.say(t);
+            self.chat_cd = self.chat_cd.max(600);
+        }
+    }
+
+    /// Thỉnh thoảng tự nói một câu, không quá dày.
+    fn chat_auto(&mut self, list: &[&str]) {
+        if self.chat && self.chat_cd == 0 && self.bubble.is_none() {
+            let t = self.pick(list);
+            self.say(t);
+            self.chat_cd = self.rand(1500, 3000);
+        }
+    }
+
+    /// Ẩn/hiện cửa sổ con vật (và bong bóng của nó).
+    pub fn set_visible(&mut self, show: bool) {
+        self.visible = show;
+        unsafe {
+            ShowWindow(self.hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+        if !show {
+            if let Some(b) = &mut self.bubble {
+                b.place(0, 0, &self.monitor, false);
+            }
+        }
+    }
+
+    /// Đặt lịch giơ biển nhắc; con vật sẽ làm ngay khi đang đứng yên được.
+    pub fn notify(&mut self, kind: Notice, text: &str) {
+        self.pending = Some((kind, text.to_string()));
+    }
+
+    /// Đổi màu thân.
+    pub fn set_color(&mut self, color: usize) {
+        self.color = color % COLORS.len();
     }
 
     fn walk_bounds(&self) -> (f32, f32) {
@@ -647,6 +786,7 @@ impl Pet {
         self.state = State::Eat;
         self.phase = 0;
         self.timer = 150;
+        self.chat_now(SAY_EAT);
     }
 
     pub fn greet(&mut self, other_cx: f32) {
@@ -655,6 +795,9 @@ impl Pet {
         self.timer = 110;
         self.social_cd = 1500;
         self.spawn_heart();
+        if self.rand(0, 2) == 0 {
+            self.chat_auto(SAY_GREET);
+        }
     }
 
     pub fn flee_from(&mut self, id: u32) {
@@ -688,7 +831,9 @@ impl Pet {
             night: self.night,
             hour: 0,
             minute: 1,
+            chat: self.chat,
         };
+        self.beach_trip = false;
         match a {
             Action::Rocket => self.start_rocket(),
             Action::Parachute => self.respawn_top(),
@@ -716,6 +861,7 @@ impl Pet {
             Action::Wave if on_ground => self.start(State::Wave, 120, 200),
             Action::Sweep if on_ground => self.start(State::Sweep, 300, 600),
             Action::Sleep if on_ground => self.start(State::Sleep, 600, 1200),
+            Action::Beach => self.start_beach(),
             _ => {}
         }
     }
@@ -723,6 +869,45 @@ impl Pet {
     fn start_fish(&mut self) {
         self.start(State::Fish, 180, 500);
         self.timer2 = self.rand(900, 1800);
+    }
+
+    /// Đi biển: nhảy dù từ trên cao, gần tới đất thì buông dù lao xuống biển.
+    pub fn start_beach(&mut self) {
+        self.respawn_top();
+        self.beach_trip = true;
+        self.water = 0.0;
+        self.sand = 0.0;
+        self.castle = 0;
+    }
+
+    fn start_dive(&mut self) {
+        let sf = self.sf();
+        let s = self.scale as f32;
+        // Dù bay mất: vài cụm mây nhỏ chỗ cái dù.
+        for i in 0..4 {
+            let (cx, cy) = (self.cx() + (i as f32 - 1.5) * 4.0 * s, self.y - 12.0 * s);
+            self.spawn(PKind::Cloud, cx, cy, (i as f32 - 1.5) * 0.4 * sf, -0.8 * sf, 50);
+        }
+        self.state = State::Beach;
+        self.phase = 0;
+        self.vx = 0.0;
+        self.vy = 1.0 * sf;
+        self.water = 0.0;
+        self.sink = 0.0;
+        if self.chat {
+            self.say("Lao xuống biển nàooo!");
+        }
+    }
+
+    fn start_notice(&mut self, kind: Notice, text: &str) {
+        self.beach_trip = false;
+        self.sink = 0.0;
+        self.state = State::Notice;
+        self.phase = 0;
+        self.timer = 420;
+        self.notice_icon = kind;
+        self.say(text);
+        self.spawn_heart();
     }
 
     fn pick_next(&mut self, w: &World) -> Option<Event> {
@@ -755,6 +940,7 @@ impl Pet {
             ChasePet,
             Baby,
             JumpWindow,
+            Beach,
         }
         let table = [
             (30, A::Walk),
@@ -774,6 +960,7 @@ impl Pet {
             (if !baby && !others.is_empty() { 4 } else { 0 }, A::ChasePet),
             (if !baby && !has_baby && w.pets.len() < 10 { 1 } else { 0 }, A::Baby),
             (6, A::JumpWindow),
+            (if on_floor && !baby && !w.night { 3 } else { 0 }, A::Beach),
         ];
         let total: i32 = table.iter().map(|(wt, _)| *wt).sum();
         let mut r = self.rand(0, total);
@@ -787,12 +974,26 @@ impl Pet {
         }
         match pick {
             A::Walk => self.start(State::Walk, 120, 480),
-            A::Idle => self.start(State::Idle, 60, 240),
+            A::Idle => {
+                self.start(State::Idle, 60, 240);
+                if self.rand(0, 3) == 0 {
+                    let list = match w.hour {
+                        5..=9 => SAY_MORNING,
+                        11..=12 => SAY_NOON,
+                        18..=21 => SAY_EVENING,
+                        22..=23 | 0..=4 => SAY_NIGHT,
+                        _ => SAY_IDLE,
+                    };
+                    let list = if self.rand(0, 2) == 0 { list } else { SAY_IDLE };
+                    self.chat_auto(list);
+                }
+            }
             A::Jump => self.jump(),
             A::Rocket => self.start_rocket(),
             A::Sleep => {
                 let (lo, hi) = if w.night { (1200, 3000) } else { (400, 900) };
-                self.start(State::Sleep, lo, hi)
+                self.start(State::Sleep, lo, hi);
+                self.chat_auto(SAY_SLEEP);
             }
             A::Wave => self.start(State::Wave, 90, 160),
             A::Sweep => self.start(State::Sweep, 240, 500),
@@ -820,6 +1021,7 @@ impl Pet {
                     self.start(State::Walk, 120, 480);
                 }
             }
+            A::Beach => self.start_beach(),
         }
         None
     }
@@ -829,10 +1031,34 @@ impl Pet {
     pub fn update(&mut self, w: &World) -> Option<Event> {
         self.tick += 1;
         self.cursor = w.cursor;
+        self.chat = w.chat;
+        if self.beach_trip && !matches!(self.state, State::Parachute | State::Beach) {
+            self.beach_trip = false; // chuyến đi biển bị ngắt ngang
+        }
+        if w.heavy && !self.heavy && self.parent.is_none() {
+            self.chat_auto(SAY_HOT);
+        }
         self.heavy = w.heavy;
         self.night = w.night;
         if self.social_cd > 0 {
             self.social_cd -= 1;
+        }
+        if self.chat_cd > 0 {
+            self.chat_cd -= 1;
+        }
+        if self.say_timer > 0 {
+            self.say_timer -= 1;
+            if self.say_timer == 0 {
+                self.bubble = None;
+            }
+        }
+        if self.pending.is_some()
+            && self.grounded()
+            && !matches!(self.state, State::Hide | State::Eat | State::Notice)
+        {
+            if let Some((kind, text)) = self.pending.take() {
+                self.start_notice(kind, &text);
+            }
         }
         let (bw, bh) = self.box_px();
         let (area, mon) =
@@ -882,7 +1108,12 @@ impl Pet {
                     (self.area.right - BODY_W * self.scale) as f32,
                 );
                 self.x = self.x.clamp(l, r.max(l));
-                if self.try_land(w, prev) {
+                if self.beach_trip {
+                    let floor = self.area.bottom as f32;
+                    if self.feet() >= floor - 16.0 * self.scale as f32 {
+                        self.start_dive();
+                    }
+                } else if self.try_land(w, prev) {
                     self.land();
                 }
             }
@@ -907,6 +1138,7 @@ impl Pet {
                     if hard {
                         self.state = State::Dizzy;
                         self.timer = 160;
+                        self.chat_now(SAY_DIZZY);
                     } else {
                         self.land();
                     }
@@ -1096,6 +1328,7 @@ impl Pet {
                         let vx = -self.dir as f32 * 1.4 * sf;
                         self.spawn(PKind::Fish, fx, fy, vx, -5.5 * sf, 70);
                         self.spawn_heart();
+                        self.chat_auto(SAY_FISH);
                         self.phase = 0;
                         self.timer = self.rand(240, 600);
                     }
@@ -1116,6 +1349,16 @@ impl Pet {
                     let d = self.dir as f32;
                     self.fall_off(-d * 4.5 * sf, -3.5 * sf);
                     self.phase = 1;
+                }
+            }
+            State::Beach => self.update_beach(),
+            State::Notice => {
+                self.timer -= 1;
+                if self.tick % 60 == 0 {
+                    self.spawn_heart();
+                }
+                if self.timer <= 0 {
+                    self.start(State::Idle, 60, 120);
                 }
             }
         }
@@ -1144,6 +1387,7 @@ impl Pet {
         if w.music && matches!(self.state, Idle | Walk | Sweep | Read | Coffee | Wave) {
             self.state = Dance;
             self.phase = 0;
+            self.chat_auto(SAY_MUSIC);
         }
         if !w.music && self.state == Dance {
             self.start(Idle, 30, 60);
@@ -1157,6 +1401,9 @@ impl Pet {
             self.sign_hour = w.hour;
             self.state = Sign;
             self.timer = 360;
+            if self.chat {
+                self.say(&format!("{} giờ rồi đó!", w.hour));
+            }
         }
         if w.heavy && self.tick % 45 == 0 && self.state != Sleep && self.state != Hide {
             let (sx, sy) = self.body_px(11.5, 0.0, false);
@@ -1170,6 +1417,116 @@ impl Pet {
                         self.target = Some(pid);
                         self.timer = 900;
                     }
+                }
+            }
+        }
+    }
+
+    /// Chuyến đi biển: 0 lao xuống, 1 bơi, 2 lên bờ, 3 xây lâu đài cát, 4 ngồi ghế, 5 dọn về.
+    fn update_beach(&mut self) {
+        let sf = self.sf();
+        let s = self.scale as f32;
+        let floor = self.area.bottom as f32;
+        match self.phase {
+            0 => {
+                self.water = (self.water + 0.06).min(1.0);
+                self.vy += GRAVITY * sf * 0.6;
+                self.y += self.vy;
+                // Đang lộn ngược: đáy hộp thân là đầu.
+                let surface = floor - 3.0 * s;
+                if self.feet() >= surface {
+                    let cx = self.cx();
+                    for _ in 0..18 {
+                        let x = cx + self.randf(-6.0, 6.0) * s;
+                        let vx = self.randf(-2.5, 2.5) * sf;
+                        let vy = -self.randf(2.0, 6.0) * sf;
+                        self.spawn(PKind::Spray, x, surface, vx, vy, 45);
+                    }
+                    self.water = 1.0;
+                    self.y = floor - self.box_px().1;
+                    self.vy = 0.0;
+                    self.sink = 5.0;
+                    self.phase = 1;
+                    self.timer = self.rand(480, 900);
+                    self.dir = if self.rand(0, 2) == 0 { -1 } else { 1 };
+                }
+            }
+            1 => {
+                self.sink += (3.0 - self.sink) * 0.03;
+                if let Some(side) = self.walk_step(0.45 * sf) {
+                    self.dir = -side;
+                }
+                if self.rand(0, 300) == 0 {
+                    self.dir = -self.dir;
+                }
+                if self.tick % 30 == 0 {
+                    let (bx, by) = self.body_px(12.0, 3.0 + self.sink, self.dir < 0);
+                    self.spawn(PKind::Bubble, bx, by, 0.0, -0.35 * sf, 50);
+                }
+                if self.tick % 10 == 0 {
+                    let (fx, _) = self.body_px(14.0, 0.0, self.dir < 0);
+                    let vx = self.dir as f32 * self.randf(0.5, 1.5) * sf;
+                    let vy = -self.randf(0.8, 2.0) * sf;
+                    self.spawn(PKind::Spray, fx, floor - 3.0 * s, vx, vy, 25);
+                }
+                if self.tick % 240 == 120 && self.timer > 200 {
+                    self.chat_auto(&["Nước mát quá!", "Bơi giỏi chưa nè!", "Biển đẹp ghê~"]);
+                }
+                self.timer -= 1;
+                if self.timer <= 0 {
+                    self.phase = 2;
+                }
+            }
+            2 => {
+                self.sink = (self.sink - 0.03).max(0.0);
+                self.water = (self.water - 0.012).max(0.0);
+                self.sand = (self.sand + 0.015).min(1.0);
+                if let Some(side) = self.walk_step(0.4 * sf) {
+                    self.dir = -side;
+                }
+                if self.water <= 0.0 && self.sink <= 0.0 {
+                    self.sand = 1.0;
+                    self.phase = 3;
+                    self.timer = 300;
+                    self.castle = 0;
+                    self.dir = 1;
+                }
+            }
+            3 => {
+                self.timer -= 1;
+                self.castle = (1 + (300 - self.timer) / 100).clamp(1, 3);
+                if self.tick % 7 == 0 {
+                    let (dx, dy) = self.body_px(16.0, 8.0, false);
+                    let vx = self.randf(-0.4, 1.0) * sf;
+                    let vy = -self.randf(0.8, 1.8) * sf;
+                    self.spawn(PKind::Dust, dx, dy, vx, vy, 26);
+                }
+                if self.timer <= 0 {
+                    self.castle = 3;
+                    self.spawn_heart();
+                    self.chat_auto(&["Lâu đài cát xong rồi!", "Đẹp chưa nè!"]);
+                    self.phase = 4;
+                    self.timer = self.rand(600, 1000);
+                }
+            }
+            4 => {
+                self.timer -= 1;
+                if self.tick % 400 == 200 {
+                    self.chat_auto(&["Thư giãn quá~", "Nắng đẹp ghê!", "Ước gì ngày nào cũng thế này..."]);
+                }
+                if self.timer <= 0 {
+                    self.phase = 5;
+                    self.timer = 60;
+                }
+            }
+            _ => {
+                self.sand = (self.sand - 1.0 / 60.0).max(0.0);
+                self.timer -= 1;
+                if self.timer <= 0 {
+                    self.beach_trip = false;
+                    self.sand = 0.0;
+                    self.castle = 0;
+                    self.start(State::Idle, 60, 120);
                 }
             }
         }
@@ -1292,7 +1649,9 @@ impl Pet {
                     p.vy *= 0.95;
                 }
                 PKind::Dust => p.vy += 0.05,
-                PKind::Zzz | PKind::Note | PKind::Steam => p.x += (age * 0.08).sin() * 0.4,
+                PKind::Zzz | PKind::Note | PKind::Steam | PKind::Bubble => {
+                    p.x += (age * 0.08).sin() * 0.4
+                }
                 PKind::Sweat => p.vy += 0.15,
                 PKind::Spray => p.vy += 0.1,
                 PKind::Crumb => p.vy += 0.2,
@@ -1329,6 +1688,10 @@ impl Pet {
         self.phase = 0;
         self.target = None;
         self.support = Support::Floor;
+        self.beach_trip = false;
+        self.water = 0.0;
+        self.sand = 0.0;
+        self.castle = 0;
     }
 
     pub fn drag_move(&mut self) {
@@ -1356,6 +1719,9 @@ impl Pet {
         if !self.drag_moved {
             self.jump();
             self.spawn_heart();
+            if self.rand(0, 2) == 0 {
+                self.chat_now(SAY_CLICK);
+            }
         } else if speed > 6.0 * sf {
             let lim = 22.0 * sf;
             self.state = State::Fall;
@@ -1372,7 +1738,7 @@ impl Pet {
     }
 
     /// Vẽ một tư thế ra bộ đệm (dùng cho `--snapshot` để kiểm tra sprite).
-    pub fn snapshot(&mut self, state: State, night: bool, heavy: bool) -> (i32, i32, Vec<u32>) {
+    pub fn snapshot(&mut self, state: State, phase: i32, night: bool, heavy: bool) -> (i32, i32, Vec<u32>) {
         self.state = state;
         self.tick = 20;
         self.night = night;
@@ -1391,6 +1757,14 @@ impl Pet {
             State::Coffee => self.timer = 160,
             State::Sneeze => self.timer = 30,
             State::Sign => self.sign_hour = 14,
+            State::Beach => {
+                self.phase = phase;
+                self.water = if phase <= 1 { 1.0 } else if phase == 2 { 0.5 } else { 0.0 };
+                self.sand = if phase == 2 { 0.5 } else if phase >= 3 { 1.0 } else { 0.0 };
+                self.sink = if phase == 1 { 3.0 } else if phase == 2 { 1.5 } else { 0.0 };
+                self.castle = if phase == 3 { 2 } else { 3 };
+            }
+            State::Notice => self.notice_icon = if phase == 0 { Notice::Water } else { Notice::Tomato },
             _ => {}
         }
         self.render();
@@ -1409,6 +1783,7 @@ impl Pet {
         let buf = unsafe { std::slice::from_raw_parts_mut(self.bits, n) };
         buf.fill(0);
         let mut cv = Canvas::new(buf, self.w, self.h, s);
+        cv.set_color(self.color);
         let wx = self.x as i32 - BODY_X * s;
         let wy = self.y as i32 - BODY_Y * s;
 
@@ -1433,6 +1808,7 @@ impl Pet {
                 PKind::Sweat => cv.pattern(&SWEAT_SHAPE, px, py, unit, with_alpha(SWEAT, a)),
                 PKind::Fish => cv.pattern(&FISH_SHAPE, px, py, unit, with_alpha(FISH, a)),
                 PKind::Cloud => cv.pattern(&CLOUD_SHAPE, px, py, s, with_alpha(SMOKE, a)),
+                PKind::Bubble => cv.pattern(&BUBBLE_SHAPE, px, py, unit, with_alpha(SEA_FOAM, a)),
             }
         }
 
@@ -1585,6 +1961,31 @@ impl Pet {
                 sign(&mut cv, self.sign_hour);
                 cap.0 = false;
             }
+            State::Beach => {
+                let pose = BeachPose {
+                    phase: self.phase,
+                    wx_cells: wx.div_euclid(s),
+                    tick,
+                    water: self.water,
+                    sand: self.sand,
+                    castle: self.castle,
+                    sink: self.sink,
+                    floor_dy: ((self.area.bottom as f32 - self.feet()) / s as f32).round().max(0.0) as i32,
+                    flip,
+                    blink,
+                    sip: self.timer % 150 < 30,
+                };
+                beach_scene(&mut cv, &pose);
+                cap.0 = false;
+            }
+            State::Notice => {
+                let icon = match self.notice_icon {
+                    Notice::Water => &ICON_GLASS,
+                    Notice::Tomato => &ICON_TOMATO,
+                };
+                notice_scene(&mut cv, icon, tick, blink);
+                cap.0 = false;
+            }
         }
         if cap.0 && self.state != State::Parachute {
             nightcap(&mut cv, cap.1, cap.2);
@@ -1617,6 +2018,20 @@ impl Pet {
                 &blend,
                 ULW_ALPHA,
             );
+        }
+
+        // Bong bóng chat nằm trên mọi thứ đang vẽ trên đầu (biển, dù, ô...).
+        let rows_above = match self.state {
+            State::Sign | State::Notice => 13,
+            State::Parachute => 17,
+            State::Beach if self.phase >= 3 => 12,
+            State::Climb | State::Ceiling => 1,
+            _ => 4,
+        };
+        let (cx, top) = (self.cx() as i32, self.y as i32 - rows_above * s);
+        let (mon, visible) = (self.monitor, self.visible);
+        if let Some(b) = &mut self.bubble {
+            b.place(cx, top, &mon, visible);
         }
     }
 }

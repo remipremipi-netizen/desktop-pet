@@ -14,7 +14,9 @@ Không cần quyền admin. Có 2 cách dùng:
 - Bấm nhẹ vào con vật: nó nhảy và thả tim.
 - Chuột phải vào con vật: menu hành động.
 - Kéo một file thả vào con vật: nó "ăn" (chỉ là hoạt ảnh, file không bị đụng tới).
-- Icon ở khay hệ thống (góc phải taskbar): thêm con, ẩn/hiện, kích thước,
+- Chuột phải > "Đi biển": nhảy dù xuống biển, bơi, xây lâu đài cát, ngồi ghế.
+- Icon ở khay hệ thống (góc phải taskbar): thêm con, ẩn/hiện, Pomodoro,
+  nhắc nghỉ ngơi, bong bóng chat, màu sắc, kích thước,
   khởi động cùng Windows, thoát.
 - Chạy exe thêm lần nữa khi app đang mở: thêm một con.
 

@@ -35,6 +35,26 @@ pub const CAP: u32 = 0xFF5B_7BD5;
 pub const SWEAT: u32 = 0xFF7F_C8FF;
 pub const FISH: u32 = 0xFF4F_A3E0;
 pub const NOTE: u32 = 0xFFB4_8CFF;
+pub const SAND: u32 = 0xFFF0_D59A;
+pub const SAND_DARK: u32 = 0xFFD4_B06A;
+pub const SEA_FOAM: u32 = 0xFFE8_F6FF;
+pub const SEA_LIGHT: u32 = 0xFF5E_C8F0;
+pub const SEA: u32 = 0xFF2E_9BD6;
+pub const SEA_DEEP: u32 = 0xFF1F_7AB8;
+pub const WOOD: u32 = 0xFFB0_7A45;
+pub const GREEN: u32 = 0xFF4C_B04A;
+pub const PINK: u32 = 0xFFFF_7FB0;
+
+/// Bảng màu thân: (tên, màu chính, màu bụng/viền dưới).
+pub const COLORS: [(&str, u32, u32); 7] = [
+    ("Cam", ORANGE, ORANGE_DARK),
+    ("Xanh dương", 0xFF5B_8DEF, 0xFF3F_67B8),
+    ("Xanh lá", 0xFF6C_C24A, 0xFF4A_9234),
+    ("Hồng", 0xFFF2_8DB2, 0xFFC9_668A),
+    ("Tím", 0xFFA5_7FE0, 0xFF7D_5AB5),
+    ("Vàng", 0xFFF2_C14E, 0xFFC2_9530),
+    ("Xám", 0xFF9A_9AA6, 0xFF6E_6E7A),
+];
 
 // ---------- Sprite ----------
 
@@ -87,6 +107,11 @@ pub const NOTE_SHAPE: [&str; 4] = ["..##", "..#.", "###.", "###."];
 pub const SWEAT_SHAPE: [&str; 3] = [".#.", "###", ".#."];
 pub const FISH_SHAPE: [&str; 3] = [".###.#", "######", ".###.#"];
 pub const CLOUD_SHAPE: [&str; 3] = [".##.", "####", ".##."];
+pub const BUBBLE_SHAPE: [&str; 3] = [".#.", "#.#", ".#."];
+
+/// Biểu tượng trên biển nhắc (5x5). g = kính, w = nước, R = đỏ, G = lá.
+pub const ICON_GLASS: [&str; 5] = ["g...g", "g...g", "gwwwg", "gwwwg", ".ggg."];
+pub const ICON_TOMATO: [&str; 5] = ["..G..", ".GRG.", "RRRRR", "RRRRR", ".RRR."];
 
 const DIGITS: [[&str; 5]; 10] = [
     ["###", "#.#", "#.#", "#.#", "###"],
@@ -102,10 +127,10 @@ const DIGITS: [[&str; 5]; 10] = [
 ];
 const COLON: [&str; 5] = [".", "#", ".", "#", "."];
 
-fn palette(ch: u8) -> Option<u32> {
+fn palette(ch: u8, body: u32, body_dark: u32) -> Option<u32> {
     Some(match ch {
-        b'O' => ORANGE,
-        b'D' => ORANGE_DARK,
+        b'O' => body,
+        b'D' => body_dark,
         b'K' => EYE,
         b'B' => CAP,
         b'W' => WHITE,
@@ -152,6 +177,9 @@ pub struct Canvas<'a> {
     pub xf: Xf,
     /// Không vẽ pixel có y >= clip_y (dùng để "chui" ra sau taskbar).
     pub clip_y: i32,
+    /// Màu thân (đổi được theo từng con).
+    pub body: u32,
+    pub body_dark: u32,
 }
 
 impl<'a> Canvas<'a> {
@@ -165,6 +193,46 @@ impl<'a> Canvas<'a> {
             oy: BODY_Y * s,
             xf: Xf::Normal,
             clip_y: h,
+            body: ORANGE,
+            body_dark: ORANGE_DARK,
+        }
+    }
+
+    /// Đặt màu thân theo chỉ số trong `COLORS`.
+    pub fn set_color(&mut self, idx: usize) {
+        let (_, c, d) = COLORS[idx % COLORS.len()];
+        self.body = c;
+        self.body_dark = d;
+    }
+
+    /// Trộn màu premultiplied `c` lên pixel (src-over).
+    pub fn blend(&mut self, x: i32, y: i32, c: u32) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h || y >= self.clip_y {
+            return;
+        }
+        let i = (y * self.w + x) as usize;
+        let a = c >> 24;
+        if a >= 255 {
+            self.buf[i] = c;
+            return;
+        }
+        let d = self.buf[i];
+        let inv = 255 - a;
+        let ch = |sh: u32| (((c >> sh) & 0xFF) + ((d >> sh) & 0xFF) * inv / 255).min(255);
+        self.buf[i] = (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+    }
+
+    /// Ô tuyệt đối trong lưới, màu đục `c` với độ mờ `a`.
+    pub fn cell_a(&mut self, gx: i32, gy: i32, c: u32, a: f32) {
+        if a <= 0.0 {
+            return;
+        }
+        let pc = with_alpha(c, a);
+        let s = self.s;
+        for dy in 0..s {
+            for dx in 0..s {
+                self.blend(gx * s + dx, gy * s + dy, pc);
+            }
         }
     }
 
@@ -214,7 +282,7 @@ impl<'a> Canvas<'a> {
     pub fn sprite(&mut self, rows: &[&str], r0: i32, flip: bool) {
         for (r, row) in rows.iter().enumerate() {
             for (c, ch) in row.bytes().enumerate() {
-                if let Some(color) = palette(ch) {
+                if let Some(color) = palette(ch, self.body, self.body_dark) {
                     self.bcell(c as i32, r0 + r as i32, color, flip);
                 }
             }
@@ -328,15 +396,16 @@ pub fn arm(cv: &mut Canvas, left: bool, up: bool) {
     for (c, r) in [(12, 4), (13, 4), (12, 5), (13, 5)] {
         cv.bcell(c, r, 0, left);
     }
-    cv.bcell(12, 4, ORANGE, left);
-    cv.bcell(12, 5, ORANGE, left);
+    let body = cv.body;
+    cv.bcell(12, 4, body, left);
+    cv.bcell(12, 5, body, left);
     let cells: [(i32, i32); 3] = if up {
         [(13, 3), (14, 2), (14, 1)]
     } else {
         [(13, 3), (14, 2), (15, 2)]
     };
     for (c, r) in cells {
-        cv.bcell(c, r, ORANGE, left);
+        cv.bcell(c, r, body, left);
     }
 }
 
@@ -498,5 +567,309 @@ pub fn sign(cv: &mut Canvas, hour: i32) {
         };
         cv.pattern(glyph, x * s, (by + 2) * s, s, EYE);
         x += w + 1;
+    }
+}
+
+// ---------- Cảnh biển ----------
+
+/// Hàng lưới của mặt sàn khi con vật đứng trên sàn (ngay dưới chân).
+pub const FLOOR_ROW: i32 = BODY_Y + BODY_H;
+/// Mặt nước (khi bơi) cao hơn sàn 3 ô.
+pub const SURFACE_ROW: i32 = FLOOR_ROW - 3;
+
+/// Số giả ngẫu nhiên cố định theo toạ độ (để hạt cát / lấp lánh không nhảy lung tung).
+fn hash2(a: i32, b: i32) -> u32 {
+    let mut h = (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^ (h >> 12)
+}
+
+/// Độ mờ dần ở hai mép trái/phải cửa sổ, để mảng nước/cát không bị cắt thẳng.
+fn edge_fade(gx: i32) -> f32 {
+    let e = gx.min(GW - 1 - gx);
+    ((e + 1) as f32 / 6.0).min(1.0)
+}
+
+/// Biển: sóng gắn với toạ độ màn hình (`wx_cells`) nên con vật bơi "xuyên qua" nước.
+/// `dy` = mặt sàn thật thấp hơn chân con vật bao nhiêu ô (khi đang lao xuống).
+pub fn water(cv: &mut Canvas, wx_cells: i32, tick: u64, alpha: f32, dy: i32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let t = tick as f32;
+    let bottom = FLOOR_ROW + 6 + dy;
+    for gx in 0..GW {
+        let x = (gx + wx_cells) as f32;
+        let wave = (x * 0.55 + t * 0.07).sin() + (x * 0.23 - t * 0.05).sin() * 0.6;
+        let top = SURFACE_ROW + dy - if wave > 0.8 { 1 } else { 0 };
+        let fade = edge_fade(gx) * alpha;
+        for gy in top..bottom {
+            let d = gy - top;
+            let mut color = if d == 0 {
+                SEA_FOAM
+            } else if d == 1 {
+                SEA_LIGHT
+            } else if gy < bottom - 2 {
+                SEA
+            } else {
+                SEA_DEEP
+            };
+            if d >= 2 && hash2(gx + wx_cells, gy + (tick / 25) as i32) % 41 == 0 {
+                color = SEA_LIGHT; // lấp lánh
+            }
+            let a = if d == 0 { 0.95 } else { 0.8 };
+            cv.cell_a(gx, gy, color, a * fade);
+        }
+    }
+}
+
+/// Bãi cát dưới chân (lấn xuống cả phần taskbar một chút).
+pub fn sand(cv: &mut Canvas, wx_cells: i32, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    for gx in 1..GW - 1 {
+        let fade = edge_fade(gx) * alpha;
+        let top = if (6..GW - 6).contains(&gx) { FLOOR_ROW - 1 } else { FLOOR_ROW };
+        for gy in top..FLOOR_ROW + 3 {
+            let dark = hash2(gx + wx_cells, gy) % 7 == 0;
+            cv.cell_a(gx, gy, if dark { SAND_DARK } else { SAND }, fade);
+        }
+    }
+}
+
+/// Ô che nắng sọc đỏ trắng, cắm cát bên trái con vật.
+pub fn umbrella(cv: &mut Canvas, alpha: f32) {
+    let (cx, half, top, rows): (i32, i32, i32, i32) = (11, 10, 6, 5);
+    for gy in top + rows..FLOOR_ROW + 1 {
+        cv.cell_a(cx, gy, WOOD, alpha);
+    }
+    cv.cell_a(cx, top - 1, WOOD, alpha);
+    for r in 0..rows {
+        for dx in -half..=half {
+            let fx = dx as f32 / (half as f32 + 0.5);
+            let fy = (rows as f32 - r as f32 - 0.5) / rows as f32;
+            if fx * fx + fy * fy > 1.0 {
+                continue;
+            }
+            let mut c = if (dx.abs() / 3) % 2 == 0 { RED } else { WHITE };
+            if r == rows - 1 {
+                c = darken(c);
+            }
+            cv.cell_a(cx + dx, top + r, c, alpha);
+        }
+    }
+}
+
+/// Ghế bãi biển nhìn chính diện, nằm sau lưng con vật.
+pub fn chair(cv: &mut Canvas, alpha: f32) {
+    let (l, r, top) = (BODY_X - 2, BODY_X + BODY_W + 1, BODY_Y - 4);
+    for gx in l..=r {
+        cv.cell_a(gx, top, WOOD, alpha);
+    }
+    for gy in top + 1..FLOOR_ROW + 1 {
+        cv.cell_a(l, gy, WOOD, alpha);
+        cv.cell_a(r, gy, WOOD, alpha);
+    }
+    for gy in top + 1..FLOOR_ROW - 2 {
+        for gx in l + 1..r {
+            let c = if ((gx - l - 1) / 2) % 2 == 0 { CAP } else { WHITE };
+            cv.cell_a(gx, gy, c, alpha);
+        }
+    }
+    // Tay vịn + mặt ghế.
+    for gx in l - 2..=r + 2 {
+        cv.cell_a(gx, FLOOR_ROW - 2, WOOD, alpha);
+    }
+}
+
+/// Lâu đài cát cạnh ghế, xây dần qua 3 giai đoạn.
+pub fn castle(cv: &mut Canvas, stage: i32, alpha: f32) {
+    if stage <= 0 || alpha <= 0.0 {
+        return;
+    }
+    let f = FLOOR_ROW;
+    let shade = |gx: i32, right: i32| if gx == right { SAND_DARK } else { SAND };
+    // Ụ cát.
+    for gx in 30..37 {
+        cv.cell_a(gx, f - 2, shade(gx, 36), alpha);
+    }
+    for gx in 29..38 {
+        cv.cell_a(gx, f - 1, shade(gx, 37), alpha);
+    }
+    if stage >= 2 {
+        for gy in f - 5..f - 2 {
+            for gx in 30..37 {
+                cv.cell_a(gx, gy, shade(gx, 36), alpha);
+            }
+        }
+        for gx in [30, 32, 34, 36] {
+            cv.cell_a(gx, f - 6, shade(gx, 36), alpha);
+        }
+        cv.cell_a(33, f - 3, BROWN, alpha);
+        cv.cell_a(33, f - 4, BROWN, alpha);
+    }
+    if stage >= 3 {
+        for gy in f - 9..f - 5 {
+            for gx in 32..35 {
+                cv.cell_a(gx, gy, shade(gx, 34), alpha);
+            }
+        }
+        cv.cell_a(32, f - 10, SAND, alpha);
+        cv.cell_a(34, f - 10, SAND_DARK, alpha);
+        for gy in f - 13..f - 9 {
+            cv.cell_a(33, gy, WOOD, alpha);
+        }
+        cv.cell_a(34, f - 13, PINK, alpha);
+        cv.cell_a(35, f - 13, PINK, alpha);
+        cv.cell_a(34, f - 12, PINK, alpha);
+    }
+}
+
+/// Kính râm che hai mắt (thân chính diện, `dy` = 1 khi đang bẹp/ngồi).
+pub fn sunglasses(cv: &mut Canvas, dy: i32) {
+    for c in [3, 4, 5, 8, 9, 10] {
+        cv.bcell(c, 2 + dy, EYE, false);
+        cv.bcell(c, 3 + dy, EYE, false);
+    }
+    cv.bcell(6, 2 + dy, EYE, false);
+    cv.bcell(7, 2 + dy, EYE, false);
+    cv.bcell(4, 2 + dy, GRAY_DARK, false); // ánh phản chiếu
+    cv.bcell(9, 2 + dy, GRAY_DARK, false);
+}
+
+/// Trái dừa có ống hút; `sip` = đưa lên miệng.
+pub fn coconut(cv: &mut Canvas, sip: bool) {
+    let r0 = if sip { 2 } else { 5 };
+    for (c, r) in [(14, r0), (15, r0), (14, r0 + 1), (15, r0 + 1)] {
+        cv.bcell(c, r, BROWN, false);
+    }
+    cv.bcell(14, r0, CREAM, false);
+    cv.bcell(14, r0 - 1, PINK, false);
+    cv.bcell(13, r0 - 2, PINK, false);
+}
+
+/// Tay quạt nước khi bơi (nhìn nghiêng).
+pub fn swim_arm(cv: &mut Canvas, flip: bool, stroke: i32) {
+    let body = cv.body;
+    let cells: [(i32, i32); 2] = match stroke % 3 {
+        0 => [(13, 4), (14, 3)],
+        1 => [(13, 5), (14, 5)],
+        _ => [(13, 5), (14, 6)],
+    };
+    for (c, r) in cells {
+        cv.bcell(c, r, body, flip);
+    }
+}
+
+/// Thông số để vẽ một khung hình của chuyến đi biển.
+pub struct BeachPose {
+    /// 0 lao xuống, 1 bơi, 2 lên bờ, 3 xây lâu đài, 4 ngồi ghế, 5 dọn về.
+    pub phase: i32,
+    pub wx_cells: i32,
+    pub tick: u64,
+    pub water: f32,
+    pub sand: f32,
+    pub castle: i32,
+    pub sink: f32,
+    /// Mặt sàn thật thấp hơn chân bao nhiêu ô (chỉ khác 0 khi đang lao xuống).
+    pub floor_dy: i32,
+    pub flip: bool,
+    pub blink: bool,
+    pub sip: bool,
+}
+
+pub fn beach_scene(cv: &mut Canvas, p: &BeachPose) {
+    let s = cv.s;
+    let t = p.tick;
+    match p.phase {
+        0 => {
+            // Lộn ngược, chắp tay lao đầu xuống biển.
+            cv.xf = Xf::Ceiling;
+            front(cv, &LEGS_B, false, Eyes::Closed, Mouth::Open);
+            arm(cv, false, true);
+            arm(cv, true, true);
+            cv.xf = Xf::Normal;
+            water(cv, p.wx_cells, t, p.water, p.floor_dy);
+        }
+        1 | 2 => {
+            sand(cv, p.wx_cells, p.sand);
+            let oy = cv.oy;
+            cv.oy += (p.sink * s as f32) as i32;
+            let frame = if p.phase == 1 { 0 } else { ((t / 6) % 4) as usize };
+            side(cv, frame, p.flip, !p.blink);
+            if p.phase == 1 {
+                swim_arm(cv, p.flip, (t / 10) as i32);
+            }
+            cv.oy = oy;
+            water(cv, p.wx_cells, t, p.water, 0);
+        }
+        3 => {
+            umbrella(cv, p.sand);
+            sand(cv, p.wx_cells, p.sand);
+            castle(cv, p.castle, p.sand);
+            side(cv, 0, false, !p.blink);
+            swim_arm(cv, false, if (t / 12) % 2 == 0 { 0 } else { 2 });
+        }
+        _ => {
+            umbrella(cv, p.sand);
+            sand(cv, p.wx_cells, p.sand);
+            castle(cv, p.castle, p.sand);
+            if p.phase == 4 {
+                chair(cv, p.sand);
+                front(cv, &LEGS_A, true, Eyes::Open(0), Mouth::None);
+                sunglasses(cv, 1);
+                coconut(cv, p.sip);
+            } else {
+                front(cv, &LEGS_A, false, if p.blink { Eyes::Closed } else { Eyes::Open(0) }, Mouth::None);
+                arm(cv, false, (t / 10) % 2 == 0);
+            }
+        }
+    }
+}
+
+/// Biển nhắc giơ trên đầu với một biểu tượng 5x5.
+pub fn notice_sign(cv: &mut Canvas, icon: &[&str; 5]) {
+    let (bw, bh) = (9, 9);
+    let bx = BODY_X + 7 - bw / 2;
+    let by = BODY_Y - 12;
+    for gy in by..by + bh {
+        for gx in bx..bx + bw {
+            let edge = gy == by || gy == by + bh - 1 || gx == bx || gx == bx + bw - 1;
+            cv.cell(gx, gy, if edge { BROWN } else { CREAM });
+        }
+    }
+    for gy in by + bh..BODY_Y {
+        cv.cell(BODY_X + 7, gy, BROWN);
+    }
+    for (r, row) in icon.iter().enumerate() {
+        for (c, ch) in row.bytes().enumerate() {
+            let color = match ch {
+                b'g' => GRAY,
+                b'w' => SEA_LIGHT,
+                b'R' => RED,
+                b'G' => GREEN,
+                _ => continue,
+            };
+            cv.cell(bx + 2 + c as i32, by + 2 + r as i32, color);
+        }
+    }
+}
+
+/// Tư thế nhắc nhở: giơ biển, vẫy tay, miệng mở.
+pub fn notice_scene(cv: &mut Canvas, icon: &[&str; 5], tick: u64, blink: bool) {
+    let eyes = if blink { Eyes::Closed } else { Eyes::Open(0) };
+    let mouth = if (tick / 15) % 2 == 0 { Mouth::Open } else { Mouth::Line };
+    let hop = (tick / 20) % 4 == 0;
+    if hop {
+        cv.oy -= cv.s;
+    }
+    front(cv, &LEGS_A, false, eyes, mouth);
+    arm(cv, true, true);
+    arm(cv, false, (tick / 10) % 2 == 0);
+    notice_sign(cv, icon);
+    if hop {
+        cv.oy += cv.s;
     }
 }

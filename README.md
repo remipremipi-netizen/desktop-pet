@@ -14,6 +14,11 @@ Những con pixel màu cam sống trên màn hình Windows. Viết bằng Rust +
 - Câu cá, đọc sách, uống cà phê
 - Ban đêm đội mũ ngủ; đúng giờ chẵn giơ biển báo giờ
 - Đổ mồ hôi khi CPU/RAM quá tải
+- **Đi biển**: nhảy dù, buông dù lao xuống biển, bơi, lên bờ xây lâu đài cát rồi ngồi ghế dưới ô, đeo kính râm uống nước dừa
+- **Bong bóng chat**: thỉnh thoảng nói chuyện bằng tiếng Việt (chào buổi sáng, đói bụng, bị ném thì kêu chóng mặt...); tắt được ở khay
+- **Nhắc nghỉ ngơi**: mỗi 20/30/45/60 phút giơ biển nhắc uống nước, nghỉ mắt, vươn vai
+- **Pomodoro**: 25 phút làm / 5 phút nghỉ (nghỉ dài 15 phút sau mỗi 4 phiên); giơ biển + thông báo Windows khi hết giờ, thời gian còn lại hiện khi rê chuột lên icon khay
+- **Đổi màu**: 7 màu (cam, xanh dương, xanh lá, hồng, tím, vàng, xám), cho tất cả hoặc mỗi con một màu; đổi riêng từng con bằng chuột phải
 - Icon khay hệ thống, khởi động cùng Windows (HKCU), tự ẩn khi có game/video toàn màn hình
 
 ## Điều khiển
@@ -24,7 +29,7 @@ Những con pixel màu cam sống trên màn hình Windows. Viết bằng Rust +
 | Bấm nhẹ | Nhảy và thả tim |
 | Chuột phải | Menu hành động |
 | Thả file vào | Ăn |
-| Icon khay | Thêm con, ẩn/hiện, kích thước, tự khởi động, thoát |
+| Icon khay | Thêm con, ẩn/hiện, Pomodoro, nhắc nghỉ, bong bóng chat, màu, kích thước, tự khởi động, thoát |
 | Chạy exe lần nữa | Thêm một con |
 
 ## Build
@@ -45,5 +50,6 @@ App được cài vào `%LOCALAPPDATA%\Programs\DesktopPet`, kèm shortcut trong
 - `src/main.rs` — app, icon khay, menu, tương tác giữa các con
 - `src/pet.rs` — trạng thái, vật lý, hành vi của một con
 - `src/draw.rs` — sprite pixel và phụ kiện
+- `src/bubble.rs` — bong bóng chat (cửa sổ layered, chữ vẽ bằng GDI)
 - `src/sys.rs` — màn hình, cửa sổ, CPU/RAM, registry HKCU
 - `src/audio.rs` — đo âm lượng loa để nhảy theo nhạc
