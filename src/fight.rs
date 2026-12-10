@@ -261,6 +261,8 @@ enum Act {
     Run,
     Hop,
     JumpIn,
+    Guard(i32),
+    Dodge,
 }
 
 type P2 = (f32, f32);
@@ -483,6 +485,15 @@ pub struct Fighter {
     shield_fl: f32,
     /// Giáp cứng: trúng đòn không bị khựng, giảm sát thương.
     armor: i32,
+    /// Tính cách: 0 = áp sát, 1 = khống chế từ xa.
+    style: u8,
+    /// Ba chiêu vừa dùng (tránh lặp).
+    recent: [Option<Sk>; 3],
+    /// Sát thương đã nhận từ đòn tay chân / chiêu (để đoán lối đánh của đối thủ).
+    hurt_melee: f32,
+    hurt_proj: f32,
+    /// Chạy thử: tắt phản xạ và chấm điểm chiêu (AI kiểu cũ) để so sánh.
+    dumb: bool,
 }
 
 impl Fighter {
@@ -529,6 +540,11 @@ impl Fighter {
             shield_hp: 0,
             shield_fl: 0.0,
             armor: 0,
+            style: 0,
+            recent: [None; 3],
+            hurt_melee: 0.0,
+            hurt_proj: 0.0,
+            dumb: false,
         }
     }
     fn set(&mut self, st: St) {
@@ -685,6 +701,7 @@ impl Duel {
             plats: Vec::new(),
         };
         d.f[1].think = 55;
+        d.f[1].style = 1;
         d
     }
 
@@ -836,6 +853,9 @@ impl Duel {
                 f.ko = false;
                 f.wpn = None;
                 f.forced = None;
+                f.hurt_melee = 0.0;
+                f.hurt_proj = 0.0;
+                f.recent = [None; 3];
             }
             self.f[l].stun = 0;
             if self.f[w].st == St::Victory {
@@ -882,6 +902,7 @@ impl Duel {
         let o_down = matches!(ost, St::Down | St::GetUp);
         let bound = self.dom.as_ref().is_some_and(|d| d.owner == o && d.t > 0);
         let quiet = self.paused || self.ko_t > 0 || ost == St::Held;
+        let view = self.view(i);
         let mut act = Act::None;
         {
             let f = &mut self.f[i];
@@ -931,7 +952,10 @@ impl Duel {
                         f.b.face = toward;
                     }
                     f.b.vx *= 0.7;
-                    if !quiet && !oko && !f.ko {
+                    let rf = if !quiet && !oko && !f.ko && !bound { reflex(f, &view, rs, true) } else { None };
+                    if let Some(a) = rf {
+                        act = a;
+                    } else if !quiet && !oko && !f.ko {
                         f.think -= if bound { 0 } else { 1 };
                         if f.think <= 0 {
                             let same = !f.b.ground || (o_g - f.b.y).abs() < 0.6 * hu;
@@ -942,7 +966,7 @@ impl Duel {
                                 f.think = 10;
                                 roam(&self.plats, self.w, hu, f, rs)
                             } else {
-                                decide(f, dist, o_air, o_down, same, rs)
+                                decide(f, &view, rs)
                             };
                         }
                     }
@@ -969,9 +993,20 @@ impl Duel {
                         f.b.target = sk::FALL;
                     }
                     let same = (o_g - f.b.y).abs() < 0.6 * hu;
+                    if f.b.ground && !quiet && !oko && f.nav.is_none_or(|n| n.wall.is_none()) {
+                        if let Some(a) = reflex(f, &view, rs, false) {
+                            if !matches!(a, Act::Nav(_)) || f.nav.is_none() {
+                                act = a;
+                            }
+                        }
+                    }
                     if let Some(n) = f.nav {
                         if d.abs() < 0.1 * hu && f.b.ground && n.wall.is_some() {
                             act = Act::Climb;
+                        } else if d.abs() < 0.15 * hu && f.b.ground && n.wall.is_none() {
+                            f.nav = None;
+                            f.set(St::Idle);
+                            f.think = 4;
                         }
                         if f.t > 160 || quiet {
                             f.nav = None;
@@ -1029,7 +1064,10 @@ impl Duel {
                         f.b.vx *= 0.8;
                     }
                     let chain_at = w + a + m.r / 3;
-                    if f.t >= chain_at && f.landed && f.combo < f.combo_max && f.b.ground && !oko && !quiet {
+                    if f.t >= chain_at && f.landed && m.launch && o_air && !oko && !quiet && f.b.ground && dist < 2.6 && dist > 0.5 && rs[0] < 0.55 {
+                        // Hất tung rồi bay theo đá tiếp.
+                        act = Act::Move(M_FLYKICK);
+                    } else if f.t >= chain_at && f.landed && f.combo < f.combo_max && f.b.ground && !oko && !quiet {
                         act = Act::Move(next_move(f, rs));
                     } else if f.t > w + a + m.r && f.b.ground {
                         if f.wpn.is_some() && f.wpn_uses <= 0 {
@@ -1292,6 +1330,25 @@ impl Duel {
                 f.b.ground = false;
                 f.jump_atk = true;
             }
+            Act::Guard(n) => {
+                let f = &mut self.f[i];
+                f.nav = None;
+                f.b.face = sgn(ox - f.b.x);
+                f.set(St::Guard);
+                f.stun = n;
+            }
+            Act::Dodge => {
+                // Nhảy lộn qua đạn.
+                let f = &mut self.f[i];
+                f.nav = None;
+                f.set(St::Jump);
+                f.b.vy = -0.18 * hu;
+                f.b.vx = f.b.face * 0.03 * hu;
+                f.b.ground = false;
+                f.plat = None;
+                f.flip = 16;
+                f.spin_v = -f.b.face * 360.0 / 16.0;
+            }
         }
         if self.f[i].st == St::Skill {
             self.skill_step(i);
@@ -1411,26 +1468,39 @@ impl Duel {
         if m == M_FLYKICK {
             self.ghost(i, 10);
         }
-        self.react(o, MOVES[m].w);
+        self.react(o, m);
     }
 
     /// Đối thủ phản ứng với đòn sắp tới: đỡ, nhảy lùi.
-    fn react(&mut self, d: usize, wind: i32) {
+    /// Đối thủ phản ứng với đòn sắp tới: đỡ (có thể đỡ gạt), nhảy lùi, lướt né, phản kích.
+    fn react(&mut self, d: usize, m: usize) {
         let r = self.rnd();
+        let r2 = self.rnd();
+        let hu = self.hu;
+        let mv = &MOVES[m];
         let f = &mut self.f[d];
-        if !matches!(f.st, St::Idle | St::Run) || f.ko || !f.b.ground {
+        if !matches!(f.st, St::Idle | St::Run) || f.ko || !f.b.ground || f.shield > 0 || f.frozen > 0 {
             return;
         }
-        let hu = self.hu;
-        if r < 0.26 {
+        // Máu thấp / tính cách thủ: đỡ nhiều hơn. Đòn nặng dễ phá thủ: ưu tiên né.
+        let careful = if f.style == 1 { 0.08 } else { 0.0 } + if f.hp < 35.0 { 0.1 } else { 0.0 };
+        let (pg, ph, pd) = if mv.heavy { (0.14, 0.08, 0.18) } else { (0.27, 0.05, 0.08) };
+        let (pg, ph, pd) = (pg + careful, ph, pd + careful * 0.5);
+        if f.en >= 15.0 && r2 < 0.06 + careful * 0.3 {
+            f.nav = None;
+            self.start_skill(d, Sk::Counter);
+            return;
+        }
+        if r < pg {
+            f.nav = None;
             f.set(St::Guard);
-            f.stun = 14 + wind;
-        } else if r < 0.32 {
+            f.stun = 14 + mv.w;
+        } else if r < pg + ph {
             f.set(St::Hop);
             f.b.vx = -f.b.face * 0.12 * hu;
             f.b.vy = -0.08 * hu;
             f.b.ground = false;
-        } else if r < 0.4 {
+        } else if r < pg + ph + pd {
             // Lướt né ra sau để lại tàn ảnh.
             f.set(St::Hop);
             f.b.vx = -f.b.face * 0.24 * hu;
@@ -1443,24 +1513,78 @@ impl Duel {
         }
     }
 
-    /// Đối thủ thấy phi tiêu / cầu lửa bay tới: nhảy qua hoặc đỡ.
-    fn react_proj(&mut self, d: usize) {
+    /// Đối thủ thấy chiêu tới: chọn cách tránh hợp với loại chiêu.
+    fn react_proj(&mut self, d: usize, s: Sk) {
         let r = self.rnd();
         let hu = self.hu;
+        let o = 1 - d;
+        let ox = self.f[o].b.x;
         let f = &mut self.f[d];
-        if !matches!(f.st, St::Idle | St::Run) || f.ko || !f.b.ground {
+        if !matches!(f.st, St::Idle | St::Run) || f.ko || !f.b.ground || f.frozen > 0 {
             return;
         }
-        if r < 0.3 {
+        let jump = |f: &mut Fighter| {
+            f.nav = None;
             f.set(St::Jump);
-            f.b.vy = -0.17 * hu;
-            f.b.vx = f.b.face * 0.05 * hu;
+            f.b.vy = -0.18 * hu;
+            f.b.vx = f.b.face * 0.04 * hu;
             f.b.ground = false;
+            f.plat = None;
             f.flip = 16;
-            f.spin_v = -360.0 / 16.0;
-        } else if r < 0.5 {
+            f.spin_v = -f.b.face * 360.0 / 16.0;
+        };
+        let guard = |f: &mut Fighter, n: i32| {
+            f.nav = None;
+            f.b.face = sgn(ox - f.b.x);
             f.set(St::Guard);
-            f.stun = 40;
+            f.stun = n;
+        };
+        let alert = if f.style == 1 { 0.15 } else { 0.0 };
+        match s {
+            // Chạy sát đất / không đỡ được: nhảy qua.
+            Sk::Tide | Sk::Fissure | Sk::Tornado | Sk::IceSpikes | Sk::Quake => {
+                if r < 0.55 + alert {
+                    jump(f);
+                }
+            }
+            // Bắn thẳng, gạt được: giơ tay đỡ chờ gạt.
+            Sk::Shuriken | Sk::Fireball | Sk::Wave | Sk::Blades | Sk::Blasts => {
+                if r < 0.4 + alert {
+                    guard(f, 45);
+                } else if r < 0.6 + alert {
+                    jump(f);
+                }
+            }
+            // Tia sáng: nhảy lên hoặc đỡ chịu.
+            Sk::Beam => {
+                if r < 0.5 + alert {
+                    jump(f);
+                } else if r < 0.8 {
+                    guard(f, 60);
+                }
+            }
+            Sk::Dragon | Sk::Boomer | Sk::Freeze => {
+                if r < 0.45 + alert {
+                    guard(f, 40);
+                } else if r < 0.65 + alert {
+                    jump(f);
+                }
+            }
+            // Lao tới: đỡ.
+            Sk::Sphere | Sk::Lightning | Sk::Chains => {
+                if r < 0.35 + alert {
+                    guard(f, 30);
+                } else if r < 0.5 + alert {
+                    jump(f);
+                }
+            }
+            _ => {
+                if r < 0.3 {
+                    jump(f);
+                } else if r < 0.5 {
+                    guard(f, 40);
+                }
+            }
         }
     }
 
@@ -1471,6 +1595,7 @@ impl Duel {
             f.en = (f.en - cost).max(0.0);
             f.set(St::Skill);
             f.sk = s;
+            f.recent = [Some(s), f.recent[0], f.recent[1]];
             f.sk_hit = false;
             f.sub = 0;
             f.charge = 0.0;
@@ -2694,7 +2819,7 @@ impl Duel {
             }
         }
         if react {
-            self.react_proj(o);
+            self.react_proj(o, s);
         }
         if end && self.f[i].st == St::Skill {
             self.end_skill(i);
@@ -2974,7 +3099,13 @@ impl Duel {
         if self.dom.as_ref().is_some_and(|x| x.owner == d) {
             self.dom = None;
         }
+        let melee = self.f[a].st == St::Attack;
         let f = &mut self.f[d];
+        if melee {
+            f.hurt_melee += dmg;
+        } else {
+            f.hurt_proj += dmg;
+        }
         f.hp -= dmg;
         f.flash = if freeze == 0 { 0.5 } else { 1.0 };
         f.en = (f.en + 3.0).min(100.0);
@@ -3560,6 +3691,11 @@ impl Duel {
     }
 
     #[allow(dead_code)]
+    pub fn set_dumb(&mut self, i: usize) {
+        self.f[i].dumb = true;
+    }
+
+    #[allow(dead_code)]
     pub fn dbg(&self, i: usize) -> String {
         let f = &self.f[i];
         format!("{:?} t{} x{:.0} y{:.0} g{} sk{:?} nav{:?} wall{}", f.st, f.t, f.b.x, f.b.y, f.b.ground, f.sk as u8, f.nav.map(|n| n.x as i32), f.wall.is_some())
@@ -4025,57 +4161,479 @@ fn roam(plats: &[Plat], w: f32, hu: f32, f: &Fighter, r: [f32; 4]) -> Act {
     Act::SuperJump(tx, p.top, false)
 }
 
-fn decide(f: &mut Fighter, dist: f32, o_air: bool, o_down: bool, same: bool, r: [f32; 4]) -> Act {
-    f.think = if f.buff > 0 { 3 + (r[3] * 8.0) as i32 } else { 5 + (r[3] * 14.0) as i32 };
+// ====================================================================== AI
+
+/// Những gì một võ sĩ "nhìn thấy" trước khi quyết định.
+#[derive(Clone, Copy)]
+struct View {
+    /// Khoảng cách ngang (đơn vị chiều cao người).
+    dist: f32,
+    same: bool,
+    o_st: St,
+    o_sk: Sk,
+    o_air: bool,
+    o_down: bool,
+    o_hp: f32,
+    o_shield: bool,
+    o_armor: bool,
+    o_frozen: bool,
+    /// Đối thủ đang hở: tụ chiêu, đánh hụt đang thu thế, sắp đứng dậy, bị đóng băng.
+    o_vuln: bool,
+    /// Đối thủ đang thủ: đỡ, phản kích, lốc hộ thể — đừng lao vào.
+    o_turtle: bool,
+    /// Đối thủ sát mép màn hình.
+    o_corner: bool,
+    /// Đạn bay tới: (số khung trước khi chạm, chạy sát đất, gạt được).
+    threat: Option<(f32, bool, bool)>,
+    /// Đang đứng trong vùng sắp bị đánh trúng: chạy tới x này.
+    zone: Option<f32>,
+    /// Xác suất phản xạ mỗi khung.
+    reflex: f32,
+    /// Đối thủ thường bắn từ xa (để tự áp sát).
+    zoner: bool,
+}
+
+impl Duel {
+    fn view(&self, i: usize) -> View {
+        let o = 1 - i;
+        let hu = self.hu;
+        let (f, g) = (&self.f[i], &self.f[o]);
+        let dist = (g.b.x - f.b.x).abs() / hu;
+        let o_g = self.gnd(o);
+        let same = !f.b.ground || (o_g - f.b.y).abs() < 0.6 * hu;
+        let o_vuln = match g.st {
+            St::Skill => g.charge > 0.0 && g.charge < 1.0 && !matches!(g.sk, Sk::Counter | Sk::Dome),
+            St::Attack => {
+                let m = &MOVES[g.mv];
+                g.t > m.w + m.a && !g.landed
+            }
+            St::GetUp => g.t > 10,
+            St::Hurt => g.frozen > 0,
+            St::Climb => true,
+            _ => false,
+        };
+        let o_turtle = g.st == St::Guard || (g.st == St::Skill && (g.sk == Sk::Counter && g.t < 60 || g.sk == Sk::Dome && g.t < 44));
+        let mut threat: Option<(f32, bool, bool)> = None;
+        let mut zone = None;
+        let (mx, my) = (f.b.x, f.b.y);
+        for p in &self.proj {
+            if p.owner == i {
+                continue;
+            }
+            match p.k {
+                PK::Star | PK::Fire | PK::Wave | PK::Orb | PK::Ice | PK::Dragon | PK::Boomer => {
+                    let dx = p.x - mx;
+                    let dy = p.y - (my - hu * 0.5);
+                    if dx * p.vx < 0.0 && dx.abs() < 3.2 * hu && dy.abs() < 0.9 * hu && p.vx.abs() > 0.01 {
+                        let tti = dx.abs() / p.vx.abs();
+                        let defl = !matches!(p.k, PK::Ice | PK::Dragon | PK::Boomer);
+                        if threat.is_none_or(|t| tti < t.0) {
+                            threat = Some((tti, false, defl));
+                        }
+                    }
+                }
+                PK::Tide | PK::Crack | PK::Tornado => {
+                    let dx = p.x - mx;
+                    if dx * p.vx < 0.0 && dx.abs() < 3.5 * hu && (p.gy - my).abs() < 0.3 * hu && p.vx.abs() > 0.01 {
+                        let tti = (dx.abs() - p.size * 0.5).max(0.0) / p.vx.abs();
+                        if threat.is_none_or(|t| tti < t.0) {
+                            threat = Some((tti, true, false));
+                        }
+                    }
+                }
+                PK::Strike | PK::Hand | PK::Sword | PK::Spike | PK::Hole => {
+                    let reach = match p.k {
+                        PK::Hand => p.size * 0.95,
+                        PK::Hole => p.size * 3.0,
+                        PK::Strike => p.size + hu * 0.25,
+                        _ => hu * 0.35,
+                    };
+                    let pending = match p.k {
+                        PK::Sword | PK::Hand => p.vy >= 0.0,
+                        PK::Hole => true,
+                        _ => p.t <= p.delay,
+                    };
+                    if pending && (p.x - mx).abs() < reach && (p.gy - my).abs() < 0.5 * hu {
+                        let away = if mx < p.x { -1.0 } else { 1.0 };
+                        let mut tx = mx + away * (reach - (p.x - mx).abs() + 0.5 * hu);
+                        let lo = hu * 0.3;
+                        let hi = (self.w - lo).max(lo);
+                        if tx < lo || tx > hi {
+                            tx = mx - away * (reach + (p.x - mx).abs() + 0.5 * hu);
+                        }
+                        zone = Some(tx.clamp(lo, hi));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let base = if f.style == 0 { 0.13 } else { 0.2 };
+        View {
+            dist,
+            same,
+            o_st: g.st,
+            o_sk: g.sk,
+            o_air: g.st == St::Air || (!g.b.ground && g.st != St::Climb),
+            o_down: matches!(g.st, St::Down | St::GetUp),
+            o_hp: g.hp,
+            o_shield: g.shield > 0,
+            o_armor: g.armor > 0,
+            o_frozen: g.frozen > 0,
+            o_vuln,
+            o_turtle,
+            o_corner: g.b.x < 1.2 * hu || g.b.x > self.w - 1.2 * hu,
+            threat,
+            zone,
+            reflex: base + if f.hp < 35.0 { 0.06 } else { 0.0 },
+            zoner: f.hurt_proj > f.hurt_melee * 1.5 + 10.0,
+        }
+    }
+}
+
+/// Phản xạ tức thì (không chờ suy nghĩ): né đạn, chạy khỏi vùng nguy hiểm, trừng phạt sơ hở.
+fn reflex(f: &mut Fighter, v: &View, r: [f32; 4], idle: bool) -> Option<Act> {
+    if f.dumb {
+        return None;
+    }
+    if f.shield > 0 && v.threat.is_some_and(|t| !t.1) {
+        return None; // khiên lo rồi
+    }
+    if let Some((tti, ground, defl)) = v.threat {
+        if tti < 16.0 && r[0] < v.reflex * 1.6 {
+            if ground || !defl || r[1] < 0.4 {
+                return Some(Act::Dodge);
+            }
+            return Some(Act::Guard(26));
+        }
+    }
+    if let Some(x) = v.zone {
+        if r[0] < v.reflex * 2.0 {
+            return Some(Act::Nav(Nav { x, wall: None }));
+        }
+    }
+    if !idle || !v.o_vuln || r[2] > v.reflex {
+        return None;
+    }
+    // Trừng phạt sơ hở.
+    if v.same && v.dist < 1.15 {
+        f.combo_max = if v.o_frozen { 5 } else { 3 + (r[3] * 2.0) as i32 };
+        return Some(Act::Move(if r[3] < 0.5 { 0 } else { 2 }));
+    }
+    if v.same && v.dist > 1.4 && v.dist < 2.8 && !v.o_frozen {
+        return Some(Act::Move(M_FLYKICK));
+    }
+    let quick = [Sk::Shuriken, Sk::Blink, Sk::Lightning, Sk::Blasts, Sk::Freeze, Sk::Dragon];
+    let opts: Vec<Sk> = quick.iter().copied().filter(|s| f.en >= cost(*s) && (v.same || ranged(*s))).collect();
+    if !opts.is_empty() && (r[1] < 0.6 || !v.same) {
+        return Some(Act::Skill(opts[(r[1] * 7.0) as usize % opts.len()]));
+    }
+    if v.same {
+        return Some(Act::Run);
+    }
+    None
+}
+
+fn cost(s: Sk) -> f32 {
+    SKILLS.iter().find(|x| x.0 == s).map(|x| x.2).unwrap_or(0.0)
+}
+
+/// Điểm hợp lý của một chiêu trong tình huống hiện tại (0 = không dùng).
+fn skill_score(s: Sk, f: &Fighter, v: &View) -> f32 {
+    let d = v.dist;
+    let melee_ok = v.same && !v.o_air;
+    let mut sc: f32 = match s {
+        Sk::Domain => {
+            if v.o_hp > 25.0 {
+                2.5
+            } else {
+                0.8
+            }
+        }
+        Sk::Arms => {
+            if f.wpn.is_none() && d > 1.5 {
+                0.9
+            } else {
+                0.0
+            }
+        }
+        Sk::Barrage => {
+            if melee_ok && d < 1.1 {
+                1.8
+            } else {
+                0.0
+            }
+        }
+        Sk::Shuriken | Sk::Blasts | Sk::Blades | Sk::Wave | Sk::Fireball => {
+            if d > 1.6 {
+                1.0 + d * 0.15
+            } else {
+                0.15
+            }
+        }
+        Sk::Boomer | Sk::Freeze => {
+            if d > 1.5 && !v.o_frozen {
+                1.3
+            } else {
+                0.0
+            }
+        }
+        Sk::Beam => {
+            if d > 2.2 && !v.o_air {
+                1.6
+            } else {
+                0.1
+            }
+        }
+        Sk::Dragon => 1.0 + if v.o_air || !v.same { 1.0 } else { 0.0 },
+        Sk::SwordRain | Sk::SkyBolt | Sk::Hand => 1.0 + if v.o_turtle || v.o_shield { 1.5 } else { 0.0 } + if !v.same { 0.8 } else { 0.0 },
+        Sk::IceSpikes | Sk::Fissure | Sk::Tide | Sk::Tornado => {
+            if v.o_air {
+                0.1
+            } else if d > 1.3 {
+                1.3
+            } else {
+                0.3
+            }
+        }
+        Sk::Quake => {
+            if melee_ok && d < 1.7 {
+                1.6
+            } else {
+                0.0
+            }
+        }
+        Sk::Sphere | Sk::Lightning => {
+            if v.same && d > 1.4 && d < 4.5 {
+                1.4
+            } else {
+                0.2
+            }
+        }
+        Sk::Blink | Sk::Vanish => 0.8 + if v.o_shield || v.o_turtle { 2.0 } else { 0.0 },
+        Sk::Grab => {
+            if v.same && d < 2.6 && !v.o_air {
+                1.0 + if v.o_shield || v.o_armor || v.o_st == St::Guard { 2.5 } else { 0.0 }
+            } else {
+                0.0
+            }
+        }
+        Sk::Iai => {
+            if v.same && d > 0.8 && d < 3.2 {
+                1.3
+            } else {
+                0.0
+            }
+        }
+        Sk::Meteor => {
+            if !v.same || d > 2.0 {
+                1.3
+            } else {
+                0.5
+            }
+        }
+        Sk::Chains => {
+            if d > 1.5 || !v.same {
+                1.3
+            } else {
+                0.2
+            }
+        }
+        Sk::Flash => 1.0,
+        Sk::Clone => 0.8,
+        Sk::Hole => 1.0,
+        Sk::PowerUp => {
+            if f.buff > 0 {
+                0.0
+            } else if v.o_down || d > 3.0 {
+                2.2
+            } else {
+                0.25
+            }
+        }
+        Sk::Shield => {
+            if f.shield > 0 {
+                0.0
+            } else if v.zoner || v.threat.is_some() {
+                2.2
+            } else if v.o_down {
+                1.2
+            } else {
+                0.4
+            }
+        }
+        Sk::Armor => {
+            if f.armor > 0 {
+                0.0
+            } else if v.o_down || (d < 2.0 && !v.zoner) {
+                1.2
+            } else {
+                0.3
+            }
+        }
+        Sk::WallRun => {
+            if v.same && d > 2.0 {
+                0.9
+            } else {
+                0.0
+            }
+        }
+        Sk::Counter => {
+            if v.same && d < 1.8 && matches!(v.o_st, St::Run | St::Attack | St::Jump) {
+                1.8
+            } else {
+                0.2
+            }
+        }
+        Sk::Heli | Sk::Dome => {
+            if v.same && d < 1.2 {
+                1.3
+            } else if s == Sk::Dome && v.threat.is_some() {
+                1.5
+            } else {
+                0.0
+            }
+        }
+        Sk::Pillar => 1.0 + if v.zoner { 1.0 } else { 0.0 } + if !v.same { 0.5 } else { 0.0 },
+    };
+    // Đối thủ bị đóng băng / đang hở: dồn chiêu mạnh.
+    if v.o_frozen || v.o_vuln {
+        if matches!(s, Sk::Iai | Sk::Meteor | Sk::Lightning | Sk::Sphere | Sk::Flash | Sk::Beam | Sk::Hand) {
+            sc *= 2.5;
+        }
+        if matches!(s, Sk::Shield | Sk::Armor | Sk::PowerUp | Sk::Counter | Sk::Freeze) {
+            sc *= 0.2;
+        }
+    }
+    // Đối thủ có khiên: chiêu bắn thẳng vô ích.
+    if v.o_shield && matches!(s, Sk::Shuriken | Sk::Blasts | Sk::Blades | Sk::Wave | Sk::Fireball | Sk::Beam | Sk::Freeze | Sk::Boomer) {
+        sc *= 0.1;
+    }
+    // Đối thủ có giáp: tránh đổi đòn nhỏ.
+    if v.o_armor && matches!(s, Sk::Barrage | Sk::Blasts | Sk::Shuriken | Sk::Flash) {
+        sc *= 0.3;
+    }
+    // Đối thủ đang thủ thế phản kích: đừng lao vào.
+    if v.o_turtle && matches!(s, Sk::Barrage | Sk::Sphere | Sk::Lightning | Sk::Iai | Sk::Flash | Sk::Grab | Sk::Heli) {
+        sc *= 0.15;
+    }
+    if !v.same && !ranged(s) {
+        sc = 0.0;
+    }
+    // Tính cách: Hỏa Phong thích áp sát, Lam Vũ thích khống chế từ xa.
+    let close = matches!(s, Sk::Barrage | Sk::Sphere | Sk::Lightning | Sk::Grab | Sk::Iai | Sk::Heli | Sk::Flash | Sk::Quake | Sk::Meteor | Sk::Blink);
+    let far = matches!(s, Sk::Shuriken | Sk::Blasts | Sk::Blades | Sk::Wave | Sk::Fireball | Sk::Beam | Sk::Freeze | Sk::Boomer | Sk::Shield | Sk::Pillar | Sk::Counter);
+    if f.style == 0 && close || f.style == 1 && far {
+        sc *= 1.4;
+    }
+    // Không lặp lại chiêu vừa dùng.
+    if f.recent.contains(&Some(s)) {
+        sc *= 0.25;
+    }
+    sc.max(0.0)
+}
+
+/// Chọn chiêu có trọng số (điểm bình phương: chiêu hợp lý được chọn nhiều hơn hẳn).
+fn pick_skill(f: &Fighter, v: &View, r: f32) -> Option<Sk> {
+    let cands: Vec<(Sk, f32)> = SKILLS.iter().filter(|(_, _, c)| f.en >= *c).map(|x| (x.0, if f.dumb { if v.same || ranged(x.0) { 1.0 } else { 0.0 } } else { skill_score(x.0, f, v) })).filter(|x| x.1 > 0.05).map(|(s, sc)| (s, sc * sc)).collect();
+    let total: f32 = cands.iter().map(|x| x.1).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut acc = r * total;
+    for (s, w) in &cands {
+        acc -= w;
+        if acc <= 0.0 {
+            return Some(*s);
+        }
+    }
+    cands.last().map(|x| x.0)
+}
+
+fn decide(f: &mut Fighter, v: &View, r: [f32; 4]) -> Act {
+    let agg = f.style == 0;
+    f.think = if f.buff > 0 { 3 + (r[3] * 8.0) as i32 } else if agg { 4 + (r[3] * 10.0) as i32 } else { 6 + (r[3] * 14.0) as i32 };
     if let Some(s) = f.forced.take() {
         return Act::Skill(s);
     }
-    if !same {
-        let opts: Vec<Sk> = SKILLS
-            .iter()
-            .filter(|(s, _, c)| f.en >= *c && ranged(*s) && !(*s == Sk::PowerUp && f.buff > 0) && !(*s == Sk::Shield && f.shield > 0) && !(*s == Sk::Armor && f.armor > 0))
-            .map(|x| x.0)
-            .collect();
-        if !opts.is_empty() && r[0] < 0.85 {
-            return Act::Skill(opts[(r[2] * opts.len() as f32) as usize % opts.len()]);
+    let d = v.dist;
+    if !v.same {
+        if r[0] < 0.85 {
+            if let Some(s) = pick_skill(f, v, r[2]) {
+                return Act::Skill(s);
+            }
         }
         return Act::None;
     }
-    if o_down {
-        return if dist < 1.2 { Act::Hop } else { Act::None };
+    // Đối thủ nằm: tranh thủ cường hoá, đứng chờ ở tầm đánh.
+    if v.o_down {
+        if r[0] < 0.45 {
+            let buffs = [Sk::PowerUp, Sk::Shield, Sk::Armor, Sk::Arms, Sk::Clone];
+            let ok: Vec<Sk> = buffs
+                .iter()
+                .copied()
+                .filter(|s| {
+                    f.en >= cost(*s)
+                        && match s {
+                            Sk::PowerUp => f.buff == 0,
+                            Sk::Shield => f.shield == 0,
+                            Sk::Armor => f.armor == 0,
+                            Sk::Arms => f.wpn.is_none(),
+                            _ => true,
+                        }
+                })
+                .collect();
+            if !ok.is_empty() {
+                return Act::Skill(ok[(r[1] * 5.0) as usize % ok.len()]);
+            }
+        }
+        if d < 0.6 {
+            return Act::Hop;
+        }
+        if d > 1.6 {
+            return Act::Run;
+        }
+        return Act::None;
     }
-    if o_air && dist < 2.2 && r[0] < 0.5 {
-        return Act::Move(M_FLYKICK);
+    // Đối thủ đang thủ thế phản kích / lốc hộ thể: lùi lại chờ.
+    if v.o_st == St::Skill && matches!(v.o_sk, Sk::Counter | Sk::Dome) && v.o_turtle {
+        f.think = 10;
+        return if d < 1.5 && r[1] < 0.6 { Act::Hop } else { Act::None };
     }
-    if r[0] < 0.3 {
-        let opts: Vec<Sk> = SKILLS
-            .iter()
-            .filter(|(s, _, c)| {
-                f.en >= *c
-                    && match s {
-                        Sk::Domain => r[1] < 0.6,
-                        Sk::Arms => f.wpn.is_none(),
-                        Sk::Barrage => dist < 1.3,
-                        Sk::Shuriken | Sk::Fireball | Sk::Wave | Sk::Beam | Sk::Dragon | Sk::Tornado | Sk::Blades | Sk::Tide | Sk::Freeze | Sk::Boomer | Sk::Blasts | Sk::Fissure => dist > 1.2,
-                        Sk::Grab => dist < 3.0,
-                        Sk::Dome | Sk::Heli => dist < 1.3,
-                        Sk::Iai => dist > 0.7 && dist < 3.5,
-                        Sk::WallRun => dist > 1.5,
-                        Sk::Counter => dist < 2.0,
-                        Sk::PowerUp => f.buff == 0,
-                        Sk::Shield => f.shield == 0,
-                        Sk::Armor => f.armor == 0,
-                        _ => true,
-                    }
-            })
-            .map(|x| x.0)
-            .collect();
-        if !opts.is_empty() {
-            return Act::Skill(opts[(r[2] * opts.len() as f32) as usize % opts.len()]);
+    // Đối thủ trên không, đang rơi tới: chống không.
+    if v.o_air && d < 2.2 && r[0] < 0.6 {
+        return if d < 0.9 { Act::Move(3) } else { Act::Move(M_FLYKICK) };
+    }
+    // Đối thủ giơ tay đỡ ngay trước mặt: tóm, vòng ra sau hoặc lùi ra chờ.
+    if v.o_st == St::Guard && d < 1.3 {
+        if f.en >= cost(Sk::Grab) && r[1] < 0.5 {
+            return Act::Skill(Sk::Grab);
+        }
+        if r[1] < 0.75 {
+            return Act::Hop;
         }
     }
-    if dist > 1.05 {
-        if dist > 1.5 && dist < 2.8 && r[1] < 0.2 {
+    let mut chance = 0.22 + f.en / 100.0 * 0.2;
+    if !agg && d > 2.0 {
+        chance += 0.12;
+    }
+    if v.o_frozen || v.o_vuln {
+        chance += 0.25;
+    }
+    if r[0] < chance {
+        if let Some(s) = pick_skill(f, v, r[2]) {
+            return Act::Skill(s);
+        }
+    }
+    // Máu thấp, hết khí: lùi ra hồi khí.
+    if f.hp < 30.0 && f.en < 25.0 && v.o_hp > f.hp && d < 2.5 && r[1] < 0.35 {
+        return Act::Hop;
+    }
+    // Lam Vũ giữ khoảng cách để bắn.
+    if !agg && d < 1.2 && f.en > 25.0 && r[1] < 0.22 && !v.o_frozen {
+        return Act::Hop;
+    }
+    if d > 1.05 {
+        if d > 1.5 && d < 2.8 && r[1] < if agg { 0.28 } else { 0.15 } {
             return Act::Move(M_FLYKICK);
         }
         if r[1] > 0.92 {
@@ -4083,10 +4641,11 @@ fn decide(f: &mut Fighter, dist: f32, o_air: bool, o_down: bool, same: bool, r: 
         }
         return Act::Run;
     }
-    if dist < 0.4 && r[1] < 0.3 {
+    if d < 0.4 && r[1] < 0.3 {
         return Act::Hop;
     }
-    f.combo_max = 1 + (r[1] * 4.0) as i32;
+    f.combo_max = if v.o_frozen { 5 } else { 1 + (r[1] * 4.0) as i32 + if agg { 1 } else { 0 } + if v.o_corner { 1 } else { 0 } };
+    // Đối thủ bị dồn góc: kết bằng đòn hất / đá văng vào tường.
     Act::Move(pick_move(f, r[2]))
 }
 

@@ -1,4 +1,4 @@
-STICK DUEL v2.4 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.5 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -33,7 +33,15 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Kim Cang Thân (giáp vàng: trúng đòn không khựng, giảm 60% sát thương)
   Thế Mộc Thuật: tự động thế thân bằng khúc gỗ khi sắp trúng đòn.
 
-Phòng thủ (MỚI):
+Trí tuệ (MỚI):
+- Hỏa Phong thích áp sát, dồn đòn; Lam Vũ thích giữ khoảng cách, bắn chiêu, đỡ nhiều.
+- Thấy đạn bay tới thì nhảy qua hoặc giơ tay gạt; thấy vạch sét / bóng bàn tay / hố đen thì chạy khỏi.
+- Đối thủ tụ chiêu, đánh hụt, bị đóng băng hay đang leo tường: lao vào trừng phạt ngay.
+- Chọn chiêu theo tình huống: đối thủ có khiên thì vòng ra sau / tóm / đánh từ trên xuống,
+  đang thủ phản kích thì lùi chờ, bị hạ thì tranh thủ cường hoá, máu thấp thì lùi hồi khí.
+- Hất tung đối thủ rồi bay theo đá tiếp; không lặp mãi một chiêu.
+
+Phòng thủ:
 - Đỡ đòn: giảm 90% sát thương. Đỡ ĐÚNG LÚC (đỡ gạt) làm đối thủ bật ra rồi phản đòn ngay.
 - Đòn nặng có thể phá thế đỡ. Lướt né ra sau để lại tàn ảnh.
 - Đang đỡ có thể gạt phi tiêu / cầu lửa / lưỡi gió bay ngược về người bắn.
