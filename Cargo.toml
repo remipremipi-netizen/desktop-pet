@@ -1,6 +1,6 @@
 [package]
 name = "stick-duel"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 
 [dependencies]
@@ -8,6 +8,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Media",
     "Win32_Security",
     "Win32_System_LibraryLoader",
     "Win32_System_Power",

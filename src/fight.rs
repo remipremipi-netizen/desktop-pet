@@ -116,9 +116,21 @@ pub enum Sk {
     WallRun,
     Counter,
     SkyBolt,
+    Blades,
+    Tide,
+    Pillar,
+    Iai,
+    Dome,
+    Vanish,
+    Heli,
+    Freeze,
+    Boomer,
+    Blasts,
+    Fissure,
+    Grab,
 }
 
-pub const SKILLS: [(Sk, &str, f32); 25] = [
+pub const SKILLS: [(Sk, &str, f32); 37] = [
     (Sk::Clone, "Ảnh Phân Thân", 35.0),
     (Sk::Shuriken, "Phi Tiêu Liên Hoàn", 15.0),
     (Sk::Fireball, "Hỏa Long Đạn", 30.0),
@@ -144,13 +156,25 @@ pub const SKILLS: [(Sk, &str, f32); 25] = [
     (Sk::WallRun, "Phi Bích Cước", 15.0),
     (Sk::Counter, "Phản Kích Thức", 15.0),
     (Sk::SkyBolt, "Thiên Lôi Giáng", 35.0),
+    (Sk::Blades, "Phong Nhận Liên Trảm", 25.0),
+    (Sk::Tide, "Thủy Long Ba", 35.0),
+    (Sk::Pillar, "Thạch Bích Đột", 25.0),
+    (Sk::Iai, "Nhất Thiểm Bạt Đao", 30.0),
+    (Sk::Dome, "Toàn Phong Hộ Thể", 25.0),
+    (Sk::Vanish, "Ẩn Thân Bộ", 20.0),
+    (Sk::Heli, "Toàn Phong Cước", 25.0),
+    (Sk::Freeze, "Băng Phong Ấn", 35.0),
+    (Sk::Boomer, "Hồi Phong Nhận", 20.0),
+    (Sk::Blasts, "Liên Hoàn Khí Đạn", 30.0),
+    (Sk::Fissure, "Địa Liệt Trảm", 30.0),
+    (Sk::Grab, "Phi Long Quật Địa", 35.0),
 ];
 
 /// Chiêu đánh được khi đối thủ ở tầng khác (trên cửa sổ / dưới đất).
 fn ranged(s: Sk) -> bool {
     matches!(
         s,
-        Sk::Shuriken | Sk::Fireball | Sk::Dragon | Sk::SwordRain | Sk::IceSpikes | Sk::Hand | Sk::SkyBolt | Sk::Hole | Sk::Blink | Sk::Meteor | Sk::Chains | Sk::Flash | Sk::PowerUp | Sk::Clone
+        Sk::Shuriken | Sk::Fireball | Sk::Dragon | Sk::SwordRain | Sk::IceSpikes | Sk::Hand | Sk::SkyBolt | Sk::Hole | Sk::Blink | Sk::Meteor | Sk::Chains | Sk::Flash | Sk::PowerUp | Sk::Clone | Sk::Blades | Sk::Pillar | Sk::Vanish | Sk::Freeze | Sk::Boomer | Sk::Blasts
     )
 }
 pub const SUBST_NAME: &str = "Thế Mộc Thuật";
@@ -292,6 +316,8 @@ struct Body {
     base: f32,
     scarf: [P2; 7],
     sprev: [P2; 7],
+    /// Đích đã làm mềm: tư thế chuyển dần sang đích mới thay vì giật.
+    tsm: Pose,
 }
 
 impl Body {
@@ -309,6 +335,7 @@ impl Body {
             base: joints(&sk::IDLE).lowest(),
             scarf: [(x, y); 7],
             sprev: [(x, y); 7],
+            tsm: sk::IDLE,
         }
     }
 
@@ -318,13 +345,22 @@ impl Body {
     }
 
     fn animate(&mut self, h: f32, k: f32, air: bool, tick: u64) {
+        // Đòn nhanh (k cao) gần như theo đích ngay; tư thế chậm được làm mềm nhiều hơn.
+        let blend = (0.32 + k * 0.58).min(0.85);
+        let damp = if k >= 0.6 { 0.5 } else { 0.56 };
         for i in 0..12 {
-            let mut d = self.target[i] - self.pose[i];
+            if i == SPIN {
+                self.tsm[i] = self.target[i];
+            } else {
+                let dt = (self.target[i] - self.tsm[i] + 180.0).rem_euclid(360.0) - 180.0;
+                self.tsm[i] += dt * blend;
+            }
+            let mut d = self.tsm[i] - self.pose[i];
             if i != SPIN {
                 // Xoay theo đường ngắn nhất, tránh tay chân lật vòng.
                 d = (d + 180.0).rem_euclid(360.0) - 180.0;
             }
-            self.vel[i] = self.vel[i] * 0.5 + d * k;
+            self.vel[i] = self.vel[i] * damp + d * k;
             self.pose[i] += self.vel[i];
         }
         let j = joints(&self.pose);
@@ -436,6 +472,7 @@ pub struct Fighter {
     wall: Option<Wall>,
     buff: i32,
     aux: P2,
+    frozen: i32,
 }
 
 impl Fighter {
@@ -477,6 +514,7 @@ impl Fighter {
             wall: None,
             buff: 0,
             aux: (0.0, 0.0),
+            frozen: 0,
         }
     }
     fn set(&mut self, st: St) {
@@ -506,6 +544,12 @@ enum PK {
     Spike,
     Strike,
     Hand,
+    Orb,
+    Ice,
+    Tide,
+    Pillar,
+    Boomer,
+    Crack,
 }
 
 struct Proj {
@@ -977,6 +1021,21 @@ impl Duel {
                         f.think = (rs[0] * 8.0) as i32;
                     }
                 }
+                St::Hurt if f.frozen > 0 => {
+                    f.frozen -= 1;
+                    f.b.target = f.b.pose;
+                    f.b.vel = [0.0; 12];
+                    f.k = 0.0;
+                    f.b.vx = 0.0;
+                    f.stun = f.t + 2;
+                    if f.frozen == 0 {
+                        f.stun = 0;
+                        for n in 0..8 {
+                            let a = n as f32 * 0.785;
+                            self.fx.push(fx(FxK::Ember { vx: a.cos() * hu * 0.03, vy: a.sin() * hu * 0.03 - hu * 0.01, col: 0xCFF4FF }, f.b.x, f.b.y - hu * 0.5, 18));
+                        }
+                    }
+                }
                 St::Hurt => {
                     f.b.target = f.hurt_pose;
                     f.k = 0.55;
@@ -1219,7 +1278,7 @@ impl Duel {
                     push = Some(m.limb);
                 }
             }
-            if f.st == St::Skill && f.sk == Sk::Domain && f.sub > 0 && f.t - f.sub < 6 {
+            if (f.st == St::Skill && f.sk == Sk::Domain && f.sub > 0 && f.t - f.sub < 6) || (f.st == St::Skill && f.sk == Sk::Heli && f.t > 6 && f.t < 36) {
                 push = Some(Limb::FootF);
             }
             match push {
@@ -1415,6 +1474,7 @@ impl Duel {
                         self.smoke(sx, floor - hu * 0.45);
                         let mut b = Body::new(sx, floor, face);
                         b.pose = sk::SIGN;
+                        b.tsm = sk::SIGN;
                         self.shadows.push(Shadow { b, owner: i, t: 0, phase: 0, hit: false, dead: false });
                     }
                 }
@@ -2214,6 +2274,349 @@ impl Duel {
                     end = true;
                 }
             }
+            Sk::Blades => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.7;
+                f.b.face = sgn(ox - f.b.x);
+                let ph = t % 8;
+                f.b.target = if ph < 3 { sk::SLASH_WIND } else { sk::SLASH };
+                f.b.target[sk::WPN] = 0.0;
+                f.k = 0.7;
+                if t == 6 || t == 14 || t == 22 {
+                    let (pl, j) = f.b.place(hu);
+                    let hp = pl.pt(j.neck);
+                    let face = f.b.face;
+                    let spd = 0.17 * hu;
+                    let frames = ((ox - hp.0).abs() / spd).max(4.0);
+                    let vy = ((oy - 0.55 * hu - hp.1) / frames).clamp(-0.06 * hu, 0.06 * hu) + (t as f32 - 14.0) * 0.002 * hu;
+                    self.proj.push(Proj { k: PK::Wave, x: hp.0 + face * hu * 0.3, y: hp.1 + hu * 0.05, vx: face * spd, vy, owner: i, life: 120, size: 0.28 * hu, ..Proj::z() });
+                    if t == 6 {
+                        react = true;
+                    }
+                }
+                if t >= 34 {
+                    end = true;
+                }
+            }
+            Sk::Tide => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.7;
+                f.b.face = sgn(ox - f.b.x);
+                f.b.target = if t < 20 { CUP } else { PALM };
+                f.k = 0.4;
+                f.charge = if t < 20 { t as f32 / 20.0 } else { 0.0 };
+                if t == 20 {
+                    let face = f.b.face;
+                    self.proj.push(Proj { k: PK::Tide, x: f.b.x + face * hu * 0.6, y: floor, vx: face * 0.075 * hu, owner: i, life: 120, size: 0.95 * hu, gy: floor, ..Proj::z() });
+                    self.shake = self.shake.max(hu * 0.05);
+                    react = true;
+                }
+                if t >= 36 {
+                    end = true;
+                }
+            }
+            Sk::Pillar => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                f.b.face = sgn(ox - f.b.x);
+                f.b.target = if t < 12 { sk::KNEEL } else { SLAM };
+                f.k = 0.5;
+                if t == 12 {
+                    let (x, face) = (f.b.x, f.b.face);
+                    let same = (og - floor).abs() < 0.6 * hu;
+                    let px = if !same || (ox - x).abs() < 2.4 * hu { ox } else { x + face * 1.2 * hu };
+                    let px = self.clamp_x(px);
+                    let gy = ground_below(&self.plats, self.floor, px, if same { floor } else { og } - hu * 0.3);
+                    self.proj.push(Proj { k: PK::Pillar, x: px, y: gy, owner: i, life: 150, size: 1.25 * hu, gy, ..Proj::z() });
+                    self.shake = self.shake.max(hu * 0.07);
+                }
+                if t >= 28 {
+                    end = true;
+                }
+            }
+            Sk::Iai => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                if t < 16 {
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.target = THRUST_WIND;
+                    f.k = 0.4;
+                    f.charge = t as f32 / 16.0;
+                } else if t == 16 {
+                    let (x0, face) = (f.b.x, f.b.face);
+                    let nx = self.clamp_x(ox + face * 0.9 * hu);
+                    let crossed = (oy - self.f[i].b.y).abs() < 0.7 * hu && (ox - x0) * face > 0.0 && (nx - ox) * face > 0.0;
+                    self.ghost(i, 14);
+                    let f = &mut self.f[i];
+                    f.aux = (x0, nx);
+                    f.b.x = nx;
+                    f.sk_hit = crossed;
+                    f.charge = 0.0;
+                    f.b.target = sk::SLASH;
+                    f.b.target[sk::WPN] = 0.0;
+                    f.k = 0.9;
+                    let y = f.b.y;
+                    self.fx.push(fx(FxK::Speed { len: (nx - x0).abs() }, (nx + x0) * 0.5, y - hu * 0.5, 8));
+                    self.fx.push(fx(FxK::Dust { r: hu * 0.06, vx: face * hu * 0.02 }, nx, y, 18));
+                } else {
+                    f.b.target = sk::SLASH;
+                    f.b.target[sk::WPN] = 0.0;
+                    f.k = 0.25;
+                    if t == 32 && f.sk_hit {
+                        let face = f.b.face;
+                        let at = (ox, oy - hu * 0.5);
+                        self.apply_hit(i, o, face, 12.0, (0.05, -0.13), true, true, at, true, 10);
+                        self.fx.push(fx(FxK::Ring { r: hu * 0.9, col: 0xFFFFFF }, at.0, at.1, 12));
+                    }
+                    if t >= 46 {
+                        end = true;
+                    }
+                }
+            }
+            Sk::Dome => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                if t < 44 {
+                    let dir = sgn(ox - f.b.x);
+                    f.b.face = if (t / 3) % 2 == 0 { dir } else { -dir };
+                    f.b.target = if (t / 3) % 2 == 0 { ROUND_WIND } else { CUP };
+                    f.k = 0.6;
+                    let (x, y) = (f.b.x, f.b.y - hu * 0.45);
+                    if t % 6 == 0 {
+                        self.fx.push(fx(FxK::Dust { r: hu * 0.05, vx: (r - 0.5) * hu * 0.03 }, x, f.b.y, 14));
+                        let d = ((ox - x).powi(2) + (oy - hu * 0.45 - y).powi(2)).sqrt();
+                        if d < 1.05 * hu && !matches!(ost, St::Down | St::GetUp) {
+                            self.apply_hit(i, o, sgn(ox - x), 2.5, (0.14, -0.07), false, true, (ox - sgn(ox - x) * hu * 0.1, oy - hu * 0.5), true, 2);
+                        }
+                    }
+                } else {
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.target = sk::GUARD;
+                    f.k = 0.3;
+                    if t >= 52 {
+                        end = true;
+                    }
+                }
+            }
+            Sk::Vanish => {
+                if t < 10 {
+                    let f = &mut self.f[i];
+                    f.b.target = sk::SIGN;
+                    f.k = 0.5;
+                    f.b.vx *= 0.6;
+                } else if t == 10 {
+                    let (x, y) = (self.f[i].b.x, self.f[i].b.y);
+                    self.smoke(x, y - hu * 0.45);
+                } else if t < 40 {
+                    let tx = self.clamp_x(ox - oface * 0.6 * hu);
+                    let f = &mut self.f[i];
+                    f.b.target = run_pose(t);
+                    f.k = 0.4;
+                    f.b.vx = ((tx - f.b.x) * 0.15).clamp(-0.12 * hu, 0.12 * hu);
+                    if t == 39 {
+                        if (og - f.b.y).abs() > 0.3 * hu || (tx - f.b.x).abs() > 0.4 * hu {
+                            f.b.x = tx;
+                            f.b.y = og;
+                            f.b.ground = false;
+                            f.plat = None;
+                        }
+                        f.b.face = sgn(ox - f.b.x);
+                    }
+                } else {
+                    let (x, y) = (self.f[i].b.x, self.f[i].b.y);
+                    self.smoke(x, y - hu * 0.45);
+                    self.start_move(i, [4, 3, 2][(r * 3.0) as usize % 3], false);
+                }
+            }
+            Sk::Heli => {
+                let f = &mut self.f[i];
+                if t < 6 {
+                    f.b.target = sk::KNEEL;
+                    f.k = 0.5;
+                    f.b.vx *= 0.6;
+                    f.aux.0 = sgn(ox - f.b.x);
+                } else if t == 6 {
+                    f.b.vy = -0.15 * hu;
+                    f.b.vx = f.aux.0 * 0.05 * hu;
+                    f.b.ground = false;
+                    f.plat = None;
+                } else {
+                    let dir = f.aux.0;
+                    let spin = t < 36;
+                    if spin {
+                        f.b.face = if (t / 4) % 2 == 0 { dir } else { -dir };
+                        f.b.target = if (t / 4) % 2 == 0 { sk::KICK } else { ROUND };
+                        f.k = 0.7;
+                        f.b.vy = f.b.vy.clamp(-0.15 * hu, 0.02 * hu);
+                        if t % 4 == 1 {
+                            let (tip, _) = f.b.tip(hu, Limb::FootF, None);
+                            let segs = self.f[o].b.segs(hu);
+                            if near(&segs, tip) < hu * 0.22 {
+                                self.apply_hit(i, o, dir, 3.0, (0.03, -0.11), false, true, tip, false, 2);
+                            }
+                        }
+                    } else {
+                        f.b.face = dir;
+                        f.b.target = sk::FALL;
+                        f.k = 0.3;
+                    }
+                    let f = &self.f[i];
+                    if (f.b.ground && t > 12) || t > 90 {
+                        end = true;
+                    }
+                }
+            }
+            Sk::Freeze => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.7;
+                f.b.face = sgn(ox - f.b.x);
+                f.b.target = if t < 14 { CLAW } else { PALM };
+                f.k = 0.45;
+                f.charge = if t < 14 { t as f32 / 14.0 } else { 0.0 };
+                if t == 14 {
+                    let (pl, j) = f.b.place(hu);
+                    let hp = pl.pt(j.hand_f);
+                    let face = f.b.face;
+                    let spd = 0.13 * hu;
+                    let frames = ((ox - hp.0).abs() / spd).max(4.0);
+                    let vy = ((oy - 0.55 * hu - hp.1) / frames).clamp(-0.05 * hu, 0.05 * hu);
+                    self.proj.push(Proj { k: PK::Ice, x: hp.0 + face * hu * 0.1, y: hp.1, vx: face * spd, vy, owner: i, life: 160, size: 0.13 * hu, ..Proj::z() });
+                    react = true;
+                }
+                if t >= 28 {
+                    end = true;
+                }
+            }
+            Sk::Boomer => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.7;
+                f.b.face = sgn(ox - f.b.x);
+                f.b.target = if t < 10 { THROW_WIND } else { THROW };
+                f.k = 0.5;
+                if t == 10 {
+                    let (pl, j) = f.b.place(hu);
+                    let hp = pl.pt(j.hand_f);
+                    let face = f.b.face;
+                    let vy = ((oy - 0.55 * hu - hp.1) / 30.0).clamp(-0.04 * hu, 0.04 * hu);
+                    self.proj.push(Proj { k: PK::Boomer, x: hp.0, y: hp.1, vx: face * 0.19 * hu, vy, owner: i, life: 200, size: 0.3 * hu, gy: face, ..Proj::z() });
+                    react = true;
+                }
+                if t >= 26 {
+                    end = true;
+                }
+            }
+            Sk::Blasts => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.7;
+                f.b.face = sgn(ox - f.b.x);
+                let n = (t - 6) / 6;
+                f.b.target = if t < 6 { CUP } else if n % 2 == 0 { sk::JAB } else { sk::CROSS };
+                f.k = 0.75;
+                if t >= 6 && t < 48 && (t - 6) % 6 == 0 {
+                    let (pl, j) = f.b.place(hu);
+                    let hp = pl.pt(if n % 2 == 0 { j.hand_f } else { j.hand_b });
+                    let face = f.b.face;
+                    let spd = 0.16 * hu;
+                    let frames = ((ox - hp.0).abs() / spd).max(4.0);
+                    let vy = ((oy - 0.55 * hu - hp.1) / frames).clamp(-0.06 * hu, 0.06 * hu) + (r - 0.5) * 0.01 * hu;
+                    self.proj.push(Proj { k: PK::Orb, x: hp.0 + face * hu * 0.1, y: hp.1, vx: face * spd, vy, owner: i, life: 120, size: 0.08 * hu, ..Proj::z() });
+                    if n == 0 {
+                        react = true;
+                    }
+                }
+                if t >= 54 {
+                    end = true;
+                }
+            }
+            Sk::Fissure => {
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                f.b.face = sgn(ox - f.b.x);
+                f.b.target = if t < 12 { AXE_UP } else { SLAM };
+                f.k = 0.55;
+                if t == 12 {
+                    let (x, face) = (f.b.x, f.b.face);
+                    self.shake = self.shake.max(hu * 0.06);
+                    self.fx.push(fx(FxK::Dust { r: hu * 0.07, vx: 0.0 }, x + face * hu * 0.3, floor, 18));
+                    self.proj.push(Proj { k: PK::Crack, x: x + face * hu * 0.35, y: floor, vx: face * 0.14 * hu, owner: i, life: 80, size: 0.3 * hu, gy: floor, ..Proj::z() });
+                }
+                if t >= 30 {
+                    end = true;
+                }
+            }
+            Sk::Grab => {
+                if !self.f[i].sk_hit {
+                    let f = &mut self.f[i];
+                    f.b.face = sgn(ox - f.b.x);
+                    let mut p = run_pose(t);
+                    p[TORSO] = -45.0;
+                    p[UA_F] = 0.0;
+                    p[FA_F] = -10.0;
+                    p[sk::UA_B] = 10.0;
+                    p[sk::FA_B] = -5.0;
+                    f.b.target = p;
+                    f.k = 0.45;
+                    f.b.vx = f.b.face * 0.17 * hu;
+                    if t % 3 == 0 {
+                        self.ghost(i, 8);
+                    }
+                    let f = &self.f[i];
+                    let close = (ox - f.b.x).abs() < 0.55 * hu && (oy - f.b.y).abs() < 0.4 * hu && f.b.ground;
+                    if close && !matches!(ost, St::Down | St::GetUp | St::Held) && !self.f[o].ko && self.f[o].frozen == 0 {
+                        let g = &mut self.f[o];
+                        g.set(St::Hurt);
+                        g.stun = 200;
+                        g.hurt_pose = sk::HURT;
+                        g.combo = 0;
+                        let f = &mut self.f[i];
+                        f.sk_hit = true;
+                        f.sub = t;
+                        f.b.vx = f.b.face * 0.03 * hu;
+                        f.b.vy = -0.21 * hu;
+                        f.b.ground = false;
+                        f.plat = None;
+                        self.freeze = self.freeze.max(4);
+                    } else if t > 40 {
+                        end = true;
+                    }
+                } else {
+                    let f = &mut self.f[i];
+                    f.b.target = if f.b.vy < 0.0 { sk::VICTORY } else { SLAM };
+                    f.k = 0.4;
+                    let (x, y, face, gr, sub) = (f.b.x, f.b.y, f.b.face, f.b.ground, f.sub);
+                    let g = &mut self.f[o];
+                    g.stun = g.t + 30;
+                    g.b.x = x + face * 0.05 * hu;
+                    g.b.y = y - 1.05 * hu;
+                    g.b.vx = 0.0;
+                    g.b.vy = -GRAV * hu;
+                    g.b.ground = false;
+                    g.plat = None;
+                    g.hurt_pose[SPIN] = 180.0;
+                    if gr && t > sub + 6 {
+                        let g = &mut self.f[o];
+                        g.b.x = x + face * 0.45 * hu;
+                        g.b.y = y;
+                        g.hurt_pose[SPIN] = 0.0;
+                        g.b.pose[SPIN] = 180.0;
+                        self.shake = self.shake.max(hu * 0.13);
+                        for s in [-1.0, 1.0] {
+                            self.fx.push(fx(FxK::Dust { r: hu * 0.09, vx: s * hu * 0.02 }, x + face * 0.45 * hu, y, 22));
+                        }
+                        for k in 0..6 {
+                            let a = k as f32 * 0.5 + 0.3;
+                            self.fx.push(fx(FxK::Rock { vx: a.cos() * hu * 0.05, vy: -hu * (0.07 + a.sin() * 0.04), gy: y }, x + face * 0.45 * hu, y - 2.0, 36));
+                        }
+                        let g = &mut self.f[o];
+                        g.set(St::Idle);
+                        self.apply_hit(i, o, face, 14.0, (0.07, -0.11), true, true, (x + face * 0.45 * hu, y - hu * 0.2), true, 10);
+                        end = true;
+                    } else if t > sub + 120 {
+                        self.f[o].set(St::Idle);
+                        end = true;
+                    }
+                }
+            }
         }
         if react {
             self.react_proj(o);
@@ -2269,6 +2672,9 @@ impl Duel {
             if matches!(df.st, St::Down | St::GetUp | St::Held) || df.ko || self.ko_t > 0 {
                 return false;
             }
+            if df.st == St::Skill && df.sk == Sk::Vanish && df.t >= 10 && df.t < 40 {
+                return false;
+            }
         }
         // Phản kích: thuấn thân ra sau lưng kẻ tấn công rồi đá xoay.
         if self.f[d].st == St::Skill && self.f[d].sk == Sk::Counter && !self.f[d].sk_hit {
@@ -2306,6 +2712,15 @@ impl Duel {
         }
         // Thế thân: để lại khúc gỗ, hiện ra sau lưng đối thủ.
         let in_dom = self.dom.is_some();
+        if self.f[d].frozen > 0 {
+            let (x, y) = (self.f[d].b.x, self.f[d].b.y);
+            self.f[d].frozen = 0;
+            for n in 0..10 {
+                let a = n as f32 * 0.628;
+                self.fx.push(fx(FxK::Ember { vx: a.cos() * hu * 0.04, vy: a.sin() * hu * 0.04 - hu * 0.01, col: 0xCFF4FF }, x, y - hu * 0.5, 20));
+            }
+            return self.apply_hit(a, d, dir, dmg * 1.4, (kb.0 + 0.05, kb.1 - 0.08), true, true, at, true, freeze.max(6));
+        }
         if !in_dom && self.f[d].subst_cd == 0 && !matches!(self.f[d].st, St::Air) && r1 < 0.14 && self.f[d].hp < 85.0 {
             let (x, y) = (self.f[d].b.x, self.f[d].b.y);
             self.smoke(x, y - hu * 0.5);
@@ -2499,6 +2914,10 @@ impl Duel {
         let mut hits: Vec<Hit> = Vec::new();
         let mut fxs: Vec<Fx> = Vec::new();
         let mut pulls: Vec<(usize, f32, Option<f32>, f32)> = Vec::new();
+        let mut ices: Vec<(usize, f32, P2)> = Vec::new();
+        // Vật cản chặn chiêu bay: cột đá (chủ, x0, y0, x1, y1) và lốc hộ thể (chủ, tâm, bán kính).
+        let walls: Vec<(usize, f32, f32, f32, f32)> = self.proj.iter().filter(|p| p.k == PK::Pillar && p.gy - p.y > hu * 0.3).map(|p| (p.owner, p.x - hu * 0.22, p.y, p.x + hu * 0.22, p.gy)).collect();
+        let domes: Vec<(usize, P2, f32)> = (0..2).filter(|&k| self.f[k].st == St::Skill && self.f[k].sk == Sk::Dome && self.f[k].t < 44).map(|k| (k, (self.f[k].b.x, self.f[k].b.y - hu * 0.45), hu * 1.0)).collect();
         let mut shake = 0.0f32;
         let (w, h) = (self.w, self.h);
         let tick = self.tick as u32;
@@ -2512,8 +2931,17 @@ impl Duel {
             let (fx_, fy) = foes[o];
             let active = p.t > p.delay;
             let wob = ((p.t as f32 * 1.7 + p.x * 0.13).sin() * 0.5 + 0.5) * 0.999;
+            if matches!(p.k, PK::Star | PK::Fire | PK::Wave | PK::Orb | PK::Ice | PK::Dragon | PK::Boomer) {
+                let blocked = walls.iter().any(|&(ow, x0, y0, x1, y1)| ow != p.owner && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+                    || domes.iter().any(|&(ow, c, r)| ow != p.owner && dist2(c, (p.x, p.y)) < r * r);
+                if blocked {
+                    p.life = 0;
+                    fxs.push(fx(FxK::Smoke { r: hu * 0.1 }, p.x, p.y, 16));
+                    continue;
+                }
+            }
             match p.k {
-                PK::Star | PK::Fire | PK::Wave => {
+                PK::Star | PK::Fire | PK::Wave | PK::Orb | PK::Ice => {
                     p.x += p.vx;
                     p.y += p.vy;
                     p.rot += 0.45;
@@ -2523,6 +2951,7 @@ impl Duel {
                     let reach = match p.k {
                         PK::Star => hu * 0.06,
                         PK::Fire => p.size * 0.6,
+                        PK::Orb | PK::Ice => p.size * 0.9,
                         _ => p.size * 0.45,
                     };
                     if near(&segs[o], (p.x, p.y)) < reach {
@@ -2538,6 +2967,9 @@ impl Duel {
                                     fxs.push(fx(FxK::Ember { vx: a.cos() * hu * 0.03, vy: a.sin() * hu * 0.03, col: 0xFF8A1E }, at.0, at.1, 20));
                                 }
                             }
+                            PK::Orb => hits.push((p.owner, dir, 2.5, (0.03, 0.0), false, false, at, false, 1)),
+                            PK::Ice => ices.push((p.owner, dir, at)),
+                            _ if p.size < 0.35 * hu => hits.push((p.owner, dir, 4.0, (0.05, -0.02), false, false, at, false, 3)),
                             _ => hits.push((p.owner, dir, 8.0, (0.1, -0.06), true, true, at, false, 6)),
                         }
                         p.life = 0;
@@ -2659,6 +3091,99 @@ impl Duel {
                         }
                     }
                 }
+                PK::Tide => {
+                    p.x += p.vx;
+                    p.rot += 0.3;
+                    if p.x < -hu || p.x > w + hu {
+                        p.life = 0;
+                    }
+                    let dir = sgn(p.vx);
+                    if p.t % 3 == 0 {
+                        fxs.push(fx(FxK::Ember { vx: dir * hu * 0.02 * wob, vy: -hu * (0.02 + 0.02 * wob), col: 0xCFEFFF }, p.x + dir * p.size * 0.1, p.gy - p.size * (0.7 + 0.2 * wob), 18));
+                    }
+                    let inside = (fx_ - (p.x - dir * p.size * 0.4)).abs() < p.size * 0.6 && fy > p.gy - p.size * 1.3 && fy < p.gy + hu * 0.2;
+                    if inside {
+                        if p.hitcd == 0 {
+                            hits.push((p.owner, dir, 3.0, (0.08, -0.04), false, false, (fx_, fy - hu * 0.5), true, 1));
+                            p.hitcd = 10;
+                        }
+                        pulls.push((o, p.x + dir * p.size * 0.1, None, 0.25));
+                    }
+                }
+                PK::Pillar => {
+                    let ht = p.size * (p.t as f32 / 5.0).min(1.0) * (p.life as f32 / 14.0).min(1.0);
+                    p.y = p.gy - ht;
+                    if p.t <= 7 && p.hitcd == 0 && (fx_ - p.x).abs() < hu * 0.32 && fy > p.gy - ht - hu * 0.3 && fy < p.gy + hu * 0.2 {
+                        hits.push((p.owner, sgn(fx_ - p.x + 0.01), 8.0, (0.05, -0.2), true, true, (fx_, p.gy - ht), true, 5));
+                        p.hitcd = 9999;
+                    }
+                    if p.t == 1 {
+                        for s in [-1.0, 1.0] {
+                            fxs.push(fx(FxK::Dust { r: hu * 0.07, vx: s * hu * 0.015 }, p.x, p.gy, 20));
+                        }
+                    }
+                    if p.life == 14 {
+                        for n in 0..6 {
+                            let a = n as f32 * 0.5 + 0.4;
+                            fxs.push(fx(FxK::Rock { vx: a.cos() * hu * 0.03, vy: -hu * 0.04 * a.sin(), gy: p.gy }, p.x, p.gy - p.size * (n as f32 / 6.0), 30));
+                        }
+                    }
+                }
+                PK::Boomer => {
+                    p.rot += 0.7;
+                    let dir = p.gy;
+                    if p.delay == 0 {
+                        p.vx -= dir * 0.006 * hu;
+                        p.vy *= 0.97;
+                        if p.vx * dir <= 0.0 {
+                            p.delay = 1;
+                            p.hitcd = 0;
+                        }
+                    } else {
+                        let (tx, ty) = (foes[p.owner].0, foes[p.owner].1 - hu * 0.55);
+                        let (dx, dy) = (tx - p.x, ty - p.y);
+                        let l = (dx * dx + dy * dy).sqrt().max(1.0);
+                        let sp = (p.vx * p.vx + p.vy * p.vy).sqrt().max(0.02 * hu).min(0.18 * hu) + 0.006 * hu;
+                        p.vx += (dx / l * sp - p.vx) * 0.25;
+                        p.vy += (dy / l * sp - p.vy) * 0.25;
+                        if l < hu * 0.3 {
+                            p.life = 0;
+                        }
+                    }
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    if p.hitcd == 0 && near(&segs[o], (p.x, p.y)) < p.size * 0.6 {
+                        hits.push((p.owner, sgn(p.vx), 4.0, (0.05, -0.03), false, false, (p.x, p.y), false, 2));
+                        p.hitcd = 30;
+                    }
+                }
+                PK::Crack if p.delay == 0 => {
+                    p.x += p.vx;
+                    if p.t % 2 == 0 {
+                        let j = (wob - 0.5) * hu * 0.05;
+                        p.trail.push((p.x, p.gy - hu * 0.01 + j * 0.3));
+                    }
+                    if p.t % 4 == 0 {
+                        fxs.push(fx(FxK::Dust { r: hu * 0.035, vx: 0.0 }, p.x, p.gy, 12));
+                    }
+                    let g2 = ground_below(&self.plats, floor, p.x, p.gy - 2.0);
+                    let hit_now = (fx_ - p.x).abs() < hu * 0.3 && fy > p.gy - hu * 0.6 && fy < p.gy + hu * 0.2;
+                    if hit_now || (g2 - p.gy).abs() > 2.0 || p.x < 0.0 || p.x > w || p.life == 1 {
+                        if hit_now {
+                            hits.push((p.owner, sgn(p.vx), 9.0, (0.04, -0.2), true, true, (fx_, fy - hu * 0.3), true, 7));
+                        }
+                        fxs.push(fx(FxK::Ring { r: hu * 0.8, col: 0xFF9A3A }, p.x, p.gy, 14));
+                        for n in 0..8 {
+                            let a = n as f32 * 0.39 + 0.2;
+                            fxs.push(fx(FxK::Rock { vx: a.cos() * hu * 0.04, vy: -hu * (0.08 + a.sin() * 0.06), gy: p.gy }, p.x, p.gy - 2.0, 36));
+                        }
+                        shake = shake.max(hu * 0.08);
+                        p.life = p.life.min(14);
+                        p.vx = 0.0;
+                        p.delay = 9999;
+                    }
+                }
+                PK::Crack => {}
                 PK::Hand => {
                     if active && p.vy >= 0.0 {
                         p.vy = (p.vy + 0.03 * hu).min(0.5 * hu);
@@ -2709,6 +3234,18 @@ impl Duel {
         }
         for (owner, dir, dmg, kb, heavy, launch, at, unblock, freeze) in hits {
             self.apply_hit(owner, 1 - owner, dir, dmg, kb, heavy, launch, at, unblock, freeze);
+        }
+        for (owner, dir, at) in ices {
+            let d = 1 - owner;
+            self.fx.push(fx(FxK::Ring { r: hu * 0.7, col: 0xBFEFFF }, at.0, at.1, 14));
+            if self.apply_hit(owner, d, dir, 5.0, (0.0, 0.0), false, false, at, false, 4) && !self.f[d].ko {
+                let f = &mut self.f[d];
+                f.set(St::Hurt);
+                f.frozen = 100;
+                f.stun = 100;
+                f.b.vx = 0.0;
+                f.b.pose[SPIN] = 0.0;
+            }
         }
     }
 
@@ -2905,7 +3442,47 @@ impl Duel {
                 cv.glow_disc(p.0, p.1 - hu * 0.05, hu * 0.3 * fl, col, 0.3 * fade);
             }
         }
-        draw_body(cv, &f.b, hu, SCARF[i], f.flash, 1.0, f.wpn, true, INK);
+        let skill = |k: Sk| f.st == St::Skill && f.sk == k;
+        let hidden = skill(Sk::Vanish) && f.t >= 10 && f.t < 40;
+        if skill(Sk::Dome) && f.t < 44 {
+            let (cx, cy) = (f.b.x, f.b.y - hu * 0.45);
+            let g = (f.t as f32 / 5.0).min(1.0);
+            let r = hu * 0.95 * g;
+            cv.glow_disc(cx, cy, r * 1.1, 0xBFE6FF, 0.25);
+            cv.ring(cx, cy, r, (hu * 0.02).max(1.2), 0xE8F6FF, 0.8, true);
+            for k in 0..5 {
+                let a0 = self.tick as f32 * 0.5 + k as f32 * 1.257;
+                cv.arc(cx, cy, r * (0.75 + 0.05 * k as f32), (hu * 0.015).max(1.0), a0, a0 + 0.9, 0xFFFFFF, 0.7, false);
+            }
+        }
+        if hidden {
+            draw_body(cv, &f.b, hu, SCARF[i], 0.0, 0.07, None, false, 0x9AA4B0);
+        } else {
+            draw_body(cv, &f.b, hu, SCARF[i], f.flash, 1.0, f.wpn, true, INK);
+        }
+        if f.frozen > 0 {
+            let (x0, y0, x1, y1) = f.b.bbox(hu);
+            let al = (f.frozen as f32 / 12.0).min(1.0);
+            let (x0, y0, x1, y1) = (x0 - hu * 0.03, y0 - hu * 0.03, x1 + hu * 0.03, y1);
+            let ow = (hu * 0.015).max(1.0);
+            cv.glow_disc((x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0).max(y1 - y0) * 0.6, 0x9FE4FF, 0.35 * al);
+            cv.tri((x0, y0), (x1, y0), (x1, y1), 0xBFEFFF, 0.45 * al);
+            cv.tri((x0, y0), (x1, y1), (x0, y1), 0xBFEFFF, 0.45 * al);
+            for (a, b) in [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))] {
+                cv.line(a.0, a.1, b.0, b.1, ow, 0xE8FAFF, 0.9 * al);
+            }
+            let w = x1 - x0;
+            cv.line(x0 + w * 0.15, y0 + w * 0.5, x0 + w * 0.45, y0 + w * 0.1, ow, 0xFFFFFF, 0.8 * al);
+            cv.line(x0 + w * 0.2, y0 + w * 0.8, x0 + w * 0.7, y0 + w * 0.2, ow * 0.7, 0xFFFFFF, 0.6 * al);
+        }
+        if skill(Sk::Iai) && f.t >= 16 && f.t < 36 {
+            let k = (f.t - 16) as f32;
+            let al = if k < 14.0 { 0.9 } else { (20.0 - k) / 6.0 };
+            let y = f.b.y - hu * 0.5;
+            let (a, b) = (f.aux.0, f.aux.1);
+            cv.glow_line(a, y, b, y, hu * 0.05, 0xBFE6FF, 0.6 * al);
+            cv.line(a, y, b, y, (hu * 0.01).max(1.0), 0xFFFFFF, al);
+        }
         if f.st == St::Skill && f.sk == Sk::Beam && f.t >= 36 && f.t <= 86 {
             let (pl, j) = f.b.place(hu);
             let hp = pl.pt(j.hand_f);
@@ -3012,6 +3589,22 @@ impl Duel {
                     let fl = 0.8 + 0.2 * (self.tick as f32 * 0.9).sin();
                     cv.glow_disc(nk.0, nk.1, hu * (0.35 + 0.5 * c) * fl, col, 0.5 * c);
                     cv.glow_disc(hp.0, hp.1, hu * (0.3 + 0.4 * c) * fl, col, 0.4 * c);
+                }
+                Sk::Tide => {
+                    let hb = pl.pt(j.hand_b);
+                    let m = ((hand.0 + hb.0) * 0.5, (hand.1 + hb.1) * 0.5);
+                    cv.glow_disc(m.0, m.1, hu * 0.3 * c, 0x2F8BFF, 0.8);
+                    cv.disc(m.0, m.1, hu * 0.06 * c, 0xCFEFFF, 1.0);
+                }
+                Sk::Freeze => {
+                    cv.glow_disc(hand.0, hand.1, hu * 0.25 * c, 0x9FE4FF, 0.85);
+                    cv.disc(hand.0, hand.1, hu * 0.04 * c, 0xFFFFFF, 1.0);
+                }
+                Sk::Iai => {
+                    let hb = pl.pt(j.hand_b);
+                    if (self.tick / 3) % 2 == 0 {
+                        cv.glow_disc(hb.0, hb.1, hu * 0.12 * c, 0xFFFFFF, 0.9);
+                    }
                 }
                 Sk::Counter => {
                     let nk = pl.pt(j.neck);
@@ -3165,7 +3758,10 @@ fn decide(f: &mut Fighter, dist: f32, o_air: bool, o_down: bool, same: bool, r: 
                         Sk::Domain => r[1] < 0.6,
                         Sk::Arms => f.wpn.is_none(),
                         Sk::Barrage => dist < 1.3,
-                        Sk::Shuriken | Sk::Fireball | Sk::Wave | Sk::Beam | Sk::Dragon | Sk::Tornado => dist > 1.2,
+                        Sk::Shuriken | Sk::Fireball | Sk::Wave | Sk::Beam | Sk::Dragon | Sk::Tornado | Sk::Blades | Sk::Tide | Sk::Freeze | Sk::Boomer | Sk::Blasts | Sk::Fissure => dist > 1.2,
+                        Sk::Grab => dist < 3.0,
+                        Sk::Dome | Sk::Heli => dist < 1.3,
+                        Sk::Iai => dist > 0.7 && dist < 3.5,
                         Sk::WallRun => dist > 1.5,
                         Sk::Counter => dist < 2.0,
                         Sk::PowerUp => f.buff == 0,
@@ -3504,6 +4100,90 @@ fn draw_proj(cv: &mut Canvas, p: &Proj, hu: f32) {
                 cv.glow_line(p.x, top, p.x, p.gy, hu * 0.25 * al, 0x6FB8FF, 0.5 * al);
                 cv.polyline(&pts, (hu * 0.03).max(1.5), 0xFFFFFF, 0x6FB8FF, al);
                 cv.glow_disc(p.x, p.gy, hu * 0.6 * al, 0x9FD8FF, 0.8 * al);
+            }
+        }
+        PK::Orb => {
+            let col = mix(SCARF[p.owner], 0xFFFFFF, 0.2);
+            cv.line(p.x - p.vx * 2.5, p.y - p.vy * 2.5, p.x, p.y, p.size * 0.9, col, 0.35);
+            cv.glow_disc(p.x, p.y, p.size * 2.4, col, 0.85);
+            cv.disc(p.x, p.y, p.size * 0.6, 0xFFFFFF, 1.0);
+        }
+        PK::Ice => {
+            let v = (p.vx * p.vx + p.vy * p.vy).sqrt().max(0.01);
+            let (dx, dy) = (p.vx / v, p.vy / v);
+            let (nx, ny) = (-dy, dx);
+            let s = p.size;
+            cv.glow_disc(p.x, p.y, s * 2.4, 0x7FD8FF, 0.7);
+            let a = (p.x + dx * s * 1.4, p.y + dy * s * 1.4);
+            let b = (p.x - dx * s * 0.9, p.y - dy * s * 0.9);
+            let c = (p.x + nx * s * 0.6, p.y + ny * s * 0.6);
+            let d = (p.x - nx * s * 0.6, p.y - ny * s * 0.6);
+            cv.tri(a, c, b, 0xBFEFFF, 1.0);
+            cv.tri(a, d, b, 0xE8FAFF, 1.0);
+            cv.line(a.0, a.1, b.0, b.1, (hu * 0.008).max(0.8), 0xFFFFFF, 0.9);
+        }
+        PK::Tide => {
+            let dir = sgn(p.vx);
+            let s = p.size;
+            let al = (p.t as f32 / 6.0).min(1.0) * (p.life as f32 / 12.0).min(1.0);
+            let l = s * 1.5;
+            let n = 12;
+            let mut tops = Vec::with_capacity(n + 1);
+            for k in 0..=n {
+                let q = k as f32 / n as f32;
+                let x = p.x - dir * l * (1.0 - q);
+                let h = s * (0.15 + 0.7 * q.powf(1.6)) + (p.rot + q * 6.0).sin() * s * 0.04;
+                tops.push((x, p.gy - h));
+            }
+            for k in 1..=n {
+                let (a, b) = (tops[k - 1], tops[k]);
+                cv.tri((a.0, p.gy), a, b, 0x1F6FD0, 0.75 * al);
+                cv.tri((a.0, p.gy), b, (b.0, p.gy), 0x1F6FD0, 0.75 * al);
+                cv.tri((a.0, a.1 + s * 0.12), a, b, 0x6FC0FF, 0.85 * al);
+            }
+            let tip = tops[n];
+            let curl = (tip.0 + dir * s * 0.32, tip.1 + s * 0.12);
+            cv.tri(tip, curl, (tip.0 + dir * s * 0.05, tip.1 + s * 0.3), 0x6FC0FF, 0.9 * al);
+            for k in 1..=n {
+                let (a, b) = (tops[k - 1], tops[k]);
+                cv.line(a.0, a.1, b.0, b.1, (hu * 0.02).max(1.2) * (0.5 + k as f32 / n as f32), 0xF4FBFF, 0.95 * al);
+            }
+            cv.line(tip.0, tip.1, curl.0, curl.1, (hu * 0.025).max(1.2), 0xF4FBFF, 0.95 * al);
+        }
+        PK::Pillar => {
+            let ht = p.gy - p.y;
+            if ht < 1.0 {
+                return;
+            }
+            let wd = hu * 0.2;
+            let ow = (hu * 0.014).max(1.0);
+            let (x0, x1, y0, y1) = (p.x - wd, p.x + wd, p.y, p.gy);
+            cv.tri((x0 - ow, y0 - ow), (x1 + ow, y0 - ow), (x1 + ow, y1), INK, 0.95);
+            cv.tri((x0 - ow, y0 - ow), (x1 + ow, y1), (x0 - ow, y1), INK, 0.95);
+            cv.tri((x0, y0), (x1, y0), (x1, y1), 0x8C8172, 1.0);
+            cv.tri((x0, y0), (x1, y1), (x0, y1), 0x8C8172, 1.0);
+            cv.tri((x0, y0), (x1, y0), (x0, y0 + wd * 0.5), 0xB3A893, 1.0);
+            cv.line(x0 + wd * 0.5, y0 + ht * 0.25, x0 + wd * 0.9, y0 + ht * 0.4, ow, 0x4A4238, 0.9);
+            cv.line(x1 - wd * 0.4, y0 + ht * 0.55, x1 - wd * 0.9, y0 + ht * 0.75, ow, 0x4A4238, 0.9);
+        }
+        PK::Boomer => {
+            let s = p.size * 0.5;
+            let ow = (hu * 0.014).max(1.0);
+            for k in 0..2 {
+                let a0 = p.rot + k as f32 * std::f32::consts::PI;
+                cv.arc(p.x, p.y, s, s * 0.22 + ow, a0, a0 + 2.0, INK, 1.0, false);
+                cv.arc(p.x, p.y, s, s * 0.22, a0, a0 + 2.0, 0xD4DAE2, 1.0, false);
+            }
+            cv.disc(p.x, p.y, s * 0.22, SCARF[p.owner], 1.0);
+        }
+        PK::Crack => {
+            let al = (p.life as f32 / 14.0).min(1.0);
+            let w = (hu * 0.02).max(1.2);
+            if p.trail.len() > 1 {
+                cv.polyline(&p.trail, w, 0x2A1A10, 0xFF7A1A, 0.9 * al);
+            }
+            if p.delay == 0 {
+                cv.glow_disc(p.x, p.gy, hu * 0.15, 0xFF9A3A, 0.8);
             }
         }
         PK::Hand => {

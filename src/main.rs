@@ -42,11 +42,13 @@ const M_AUTOSTART: i32 = 6;
 const M_RESET: i32 = 7;
 const M_QUIT: i32 = 9;
 const M_SIZE: i32 = 20;
-const SIZES: [(&str, f32); 3] = [("Nhỏ", 0.75), ("Vừa", 1.0), ("Lớn", 1.3)];
+const SIZES: [(&str, f32); 4] = [("Rất nhỏ", 0.45), ("Nhỏ", 0.6), ("Vừa", 0.8), ("Lớn", 1.05)];
 // Menu võ sĩ
 const M_FLIP: i32 = 50;
 // Tung chiêu: M_SKILL + chỉ số trong SKILLS.
 const M_SKILL: i32 = 60;
+/// Một bước mô phỏng (60 Hz).
+const STEP: f64 = 1.0 / 60.0;
 
 struct App {
     tray: HWND,
@@ -70,6 +72,8 @@ struct App {
     drag: Option<(usize, POINT, bool)>,
     menu_target: Option<usize>,
     last_rect: Option<(i32, i32, i32, i32)>,
+    last: std::time::Instant,
+    acc: f64,
 }
 
 thread_local! {
@@ -193,7 +197,23 @@ impl App {
         for w in evs {
             sys::set_setting(&format!("W{}", w), self.duel.f[w].wins);
         }
-        self.present();
+    }
+
+    /// Chạy mô phỏng đúng 60 bước/giây theo đồng hồ thật, vẽ một lần sau mỗi lượt có bước mới.
+    fn pump(&mut self) {
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.last).as_secs_f64();
+        self.last = now;
+        self.acc = (self.acc + dt).min(0.1);
+        let mut n = 0;
+        while self.acc >= STEP {
+            self.acc -= STEP;
+            self.tick();
+            n += 1;
+        }
+        if n > 0 && self.shown {
+            self.present();
+        }
     }
 
     /// Vẽ rồi đẩy đúng vùng có hình lên cửa sổ layered.
@@ -500,7 +520,7 @@ unsafe extern "system" fn stage_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
 unsafe extern "system" fn tray_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER => {
-            with_app(|a| a.tick());
+            with_app(|a| a.pump());
             0
         }
         WM_TRAY => {
@@ -623,6 +643,8 @@ fn main() {
             drag: None,
             menu_target: None,
             last_rect: None,
+            last: std::time::Instant::now(),
+            acc: 0.0,
         };
         app.rebuild_surface();
         // Bắt đầu ở giữa màn hình.
@@ -635,13 +657,16 @@ fn main() {
         app.tray_icon(NIM_ADD);
         APP.with(|c| *c.borrow_mut() = Some(app));
 
-        SetTimer(tray, 1, 16, None);
+        // Tăng độ phân giải hẹn giờ của Windows (mặc định ~15,6 ms làm SetTimer(16) chỉ chạy ~32 khung/giây).
+        windows_sys::Win32::Media::timeBeginPeriod(1);
+        SetTimer(tray, 1, 5, None);
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        windows_sys::Win32::Media::timeEndPeriod(1);
         let app = APP.with(|c| c.borrow_mut().take());
         if let Some(a) = app {
             DestroyWindow(a.stage);

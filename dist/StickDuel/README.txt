@@ -1,4 +1,4 @@
-STICK DUEL v2.2 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.3 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -23,6 +23,12 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Hắc Động (hút đối thủ rồi nổ) - Phi Bích Cước (chạy leo tường rồi đạp lao xuống)
   Phản Kích Thức (đỡ thế, bị đánh thì thuấn ra sau lưng đá trả)
   Thiên Lôi Giáng (3 tia sét đánh xuống chỗ đối thủ, có vạch báo trước)
+  Phong Nhận Liên Trảm (3 lưỡi gió) - Thủy Long Ba (sóng nước cuốn đi)
+  Thạch Bích Đột (cột đá trồi lên, chặn cả chiêu bay) - Nhất Thiểm Bạt Đao (lướt qua, vết chém nổ sau)
+  Toàn Phong Hộ Thể (xoay tạo vòm gió đẩy lùi, chặn chiêu bay) - Ẩn Thân Bộ (tàng hình, hiện sau lưng)
+  Toàn Phong Cước (đá xoay bay lên) - Băng Phong Ấn (đóng băng đối thủ, đánh vào thì vỡ băng)
+  Hồi Phong Nhận (phi đao bay đi rồi quay về) - Liên Hoàn Khí Đạn (bắn khí đạn liên tục)
+  Địa Liệt Trảm (vết nứt chạy trên đất rồi nổ) - Phi Long Quật Địa (tóm, nhảy lên, quật xuống)
   Thế Mộc Thuật: tự động thế thân bằng khúc gỗ khi sắp trúng đòn.
 
 Địa hình (MỚI): nóc các cửa sổ đang mở là chỗ đứng.
@@ -33,7 +39,7 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
 Chuột
 - Kéo võ sĩ bằng chuột trái để nhấc lên, vung rồi thả để ném. Bấm nhẹ: lộn nhào.
 - Chuột phải vào võ sĩ: Tung chiêu (chọn kỹ năng), Lộn nhào, Tạm dừng.
-- Icon khay hệ thống: Tạm dừng/Tiếp tục, Kích thước, Ẩn/Hiện,
+- Icon khay hệ thống: Tạm dừng/Tiếp tục, Kích thước (Rất nhỏ/Nhỏ/Vừa/Lớn, mặc định Nhỏ), Ẩn/Hiện,
   Thành tích, Xoá thành tích, Khởi động cùng Windows, Thoát.
 
 Tự ẩn khi có game/video toàn màn hình. Chạy cùng Desktop Cat / Desktop Pet được.
