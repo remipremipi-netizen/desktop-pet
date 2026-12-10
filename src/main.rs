@@ -117,6 +117,51 @@ impl App {
         }
     }
 
+    /// Nóc các cửa sổ đang mở thành chỗ đứng / leo (phần mép trên không bị che).
+    fn update_platforms(&mut self) {
+        let wins = sys::enum_windows();
+        let a = self.area;
+        let mut out = Vec::new();
+        for (i, p) in wins.iter().enumerate() {
+            let r = p.rect;
+            if !p.platform || r.top <= a.top + 10 || r.top >= a.bottom - 40 || r.right <= a.left || r.left >= a.right {
+                continue;
+            }
+            // Đoạn dài nhất của mép trên không bị cửa sổ khác che.
+            let (mut best, mut run): ((i32, i32), Option<i32>) = ((0, 0), None);
+            let x1 = r.right.min(a.right);
+            let mut x = r.left.max(a.left);
+            while x <= x1 {
+                let ok = x < x1 && sys::plat_ok(&wins, i, x as f32, &a);
+                match (ok, run) {
+                    (true, None) => run = Some(x),
+                    (false, Some(s0)) => {
+                        if x - s0 > best.1 - best.0 {
+                            best = (s0, x);
+                        }
+                        run = None;
+                    }
+                    _ => {}
+                }
+                x += 8;
+            }
+            if best.1 - best.0 < 80 {
+                continue;
+            }
+            out.push(fight::Plat {
+                key: p.hwnd as isize,
+                l: (best.0 - a.left) as f32,
+                r: (best.1 - a.left) as f32,
+                top: (r.top - a.top) as f32,
+                bottom: (r.bottom.min(a.bottom) - a.top) as f32,
+            });
+            if out.len() >= 16 {
+                break;
+            }
+        }
+        self.duel.set_plats(out);
+    }
+
     fn tick(&mut self) {
         self.tick += 1;
         let t = self.tick;
@@ -137,6 +182,9 @@ impl App {
                 }
                 SetWindowPos(self.stage, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
+        }
+        if t % 15 == 1 {
+            self.update_platforms();
         }
         let c = sys::cursor_pos();
         self.duel.cursor = ((c.x - self.area.left) as f32, (c.y - self.area.top) as f32);

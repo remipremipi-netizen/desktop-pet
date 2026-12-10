@@ -1,4 +1,4 @@
-STICK DUEL v2.1 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.2 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -15,7 +15,20 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Ảnh Phân Thân - Phi Tiêu Liên Hoàn - Hỏa Long Đạn - Bạo Xoáy Chưởng
   Lôi Trảo - Nguyệt Nhận - Thuấn Ảnh Cước - Chấn Địa Quyền
   Bách Liên Quyền - Triệu Binh Khí (kiếm/giáo/lưỡi hái/gậy) - Kết Giới
+  Thiên Quang Pháo (tụ khí rồi bắn tia sáng) - Viêm Long Phệ (rồng lửa đuổi theo)
+  Thiên Kiếm Vũ (mưa kiếm) - Băng Trụ Liên Hoàn (cột băng trồi lên)
+  Cuồng Phong Lốc (lốc xoáy hất tung) - Thiên Thạch Quyền (bay lên rồi lao xuống nổ)
+  Xích Ảnh Trói (xích kéo đối thủ lại rồi hất) - Bát Phương Thuấn Sát (8 đòn chớp nhoáng)
+  Cự Thủ Ấn (bàn tay khổng lồ đè xuống) - Bộc Phát Khí (hào quang: nhanh + mạnh hơn)
+  Hắc Động (hút đối thủ rồi nổ) - Phi Bích Cước (chạy leo tường rồi đạp lao xuống)
+  Phản Kích Thức (đỡ thế, bị đánh thì thuấn ra sau lưng đá trả)
+  Thiên Lôi Giáng (3 tia sét đánh xuống chỗ đối thủ, có vạch báo trước)
   Thế Mộc Thuật: tự động thế thân bằng khúc gỗ khi sắp trúng đòn.
+
+Địa hình (MỚI): nóc các cửa sổ đang mở là chỗ đứng.
+- Võ sĩ tự leo tường cửa sổ / mép màn hình, nhảy vọt lên nóc, nhảy xuống, bổ nhào.
+- Đối thủ ở tầng khác thì đuổi theo hoặc bắn chiêu tầm xa lên/xuống.
+- Kéo / di chuyển cửa sổ thì võ sĩ đứng trên đó đi theo; đóng cửa sổ thì rơi xuống.
 
 Chuột
 - Kéo võ sĩ bằng chuột trái để nhấc lên, vung rồi thả để ném. Bấm nhẹ: lộn nhào.
