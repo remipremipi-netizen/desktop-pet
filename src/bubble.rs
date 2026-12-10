@@ -47,6 +47,7 @@ pub struct Bubble {
     pub w: i32,
     pub h: i32,
     shown: bool,
+    last: Option<(u64, i32, i32)>,
 }
 
 impl Drop for Bubble {
@@ -214,6 +215,7 @@ impl Bubble {
                 w,
                 h,
                 shown: false,
+                last: None,
             })
         }
     }
@@ -230,29 +232,8 @@ impl Bubble {
             }
             let x = (cx - self.w / 2).clamp(mon.left, (mon.right - self.w).max(mon.left));
             let y = (bottom - self.h).max(mon.top);
-            let pos = POINT { x, y };
-            let size = SIZE {
-                cx: self.w,
-                cy: self.h,
-            };
-            let src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: 255,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-            UpdateLayeredWindow(
-                self.hwnd,
-                null_mut(),
-                &pos,
-                &size,
-                self.dc,
-                &src,
-                0,
-                &blend,
-                ULW_ALPHA,
-            );
+            let buf = std::slice::from_raw_parts(self.bits, (self.w * self.h) as usize);
+            crate::sys::present(self.hwnd, self.dc, x, y, self.w, self.h, buf, &mut self.last);
             if !self.shown {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                 SetWindowPos(

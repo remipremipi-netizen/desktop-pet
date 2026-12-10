@@ -2,7 +2,7 @@
 
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::DragAcceptFiles;
@@ -256,6 +256,8 @@ pub struct Pet {
     mem_dc: HDC,
     bmp: HBITMAP,
     bits: *mut u32,
+    /// (băm, x, y) khung hình đã đẩy lên lần trước.
+    last_frame: Option<(u64, i32, i32)>,
     pub scale: i32,
     w: i32,
     h: i32,
@@ -431,6 +433,7 @@ impl Pet {
                 sad_timer: 0,
                 purring: false,
                 cmd_cd: 0,
+                last_frame: None,
             };
             pet.render();
             if show {
@@ -2408,34 +2411,9 @@ impl Pet {
             }
         }
 
-        unsafe {
-            let pos = POINT {
-                x: wx + shake,
-                y: wy,
-            };
-            let size = SIZE {
-                cx: self.w,
-                cy: self.h,
-            };
-            let src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: 255,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-            UpdateLayeredWindow(
-                self.hwnd,
-                null_mut(),
-                &pos,
-                &size,
-                self.mem_dc,
-                &src,
-                0,
-                &blend,
-                ULW_ALPHA,
-            );
-        }
+        // SAFETY: như trên.
+        let frame = unsafe { std::slice::from_raw_parts(self.bits, n) };
+        crate::sys::present(self.hwnd, self.mem_dc, wx + shake, wy, self.w, self.h, frame, &mut self.last_frame);
 
         // Bong bóng chat nằm trên mọi thứ đang vẽ trên đầu (biển, dù, ô...).
         let rows_above = match self.state {

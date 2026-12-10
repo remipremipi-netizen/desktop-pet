@@ -3,7 +3,7 @@
 
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -29,6 +29,7 @@ pub struct Ball {
     vx: f32,
     vy: f32,
     angle: f32,
+    last: Option<(u64, i32, i32)>,
     area: RECT,
     dragging: bool,
     drag_off: POINT,
@@ -95,6 +96,7 @@ impl Ball {
                 drag_vy: 0.0,
                 still: 0,
                 visible,
+                last: None,
             };
             b.render();
             if visible {
@@ -225,34 +227,9 @@ impl Ball {
             }
         }
         cv.cell(3, 2, YARN_LIGHT); // ánh sáng
-        unsafe {
-            let pos = POINT {
-                x: self.x as i32,
-                y: self.y as i32,
-            };
-            let size = SIZE {
-                cx: self.size,
-                cy: self.size,
-            };
-            let src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: 255,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-            UpdateLayeredWindow(
-                self.hwnd,
-                null_mut(),
-                &pos,
-                &size,
-                self.dc,
-                &src,
-                0,
-                &blend,
-                ULW_ALPHA,
-            );
-        }
+        // SAFETY: như trên.
+        let frame = unsafe { std::slice::from_raw_parts(self.bits, n) };
+        crate::sys::present(self.hwnd, self.dc, self.x as i32, self.y as i32, self.size, self.size, frame, &mut self.last);
     }
 
     // ---------- Chuột ----------

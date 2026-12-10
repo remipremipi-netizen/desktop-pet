@@ -443,3 +443,42 @@ pub unsafe fn create_dib(w: i32, h: i32) -> (HBITMAP, *mut u32) {
     let bmp = CreateDIBSection(null_mut(), &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
     (bmp, bits as *mut u32)
 }
+
+/// Băm nhanh nội dung khung hình (để bỏ qua lần vẽ lại giống hệt).
+pub fn frame_hash(buf: &[u32]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &p in buf {
+        h = (h ^ p as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Đẩy khung hình lên cửa sổ layered, nhưng chỉ khi cần:
+/// nội dung đổi -> tải lại ảnh; chỉ vị trí đổi -> chỉ dời cửa sổ; không đổi gì -> bỏ qua.
+/// `last` = (băm, x, y) của lần trước.
+pub fn present(hwnd: HWND, dc: HDC, x: i32, y: i32, w: i32, h: i32, buf: &[u32], last: &mut Option<(u64, i32, i32)>) {
+    let hash = frame_hash(buf);
+    let pos = POINT { x, y };
+    unsafe {
+        match *last {
+            Some((lh, lx, ly)) if lh == hash => {
+                if lx != x || ly != y {
+                    // Nội dung giữ nguyên: chỉ dời cửa sổ, không tải lại bitmap.
+                    UpdateLayeredWindow(hwnd, null_mut(), &pos, null(), null_mut(), null(), 0, null(), 0);
+                }
+            }
+            _ => {
+                let size = SIZE { cx: w, cy: h };
+                let src = POINT { x: 0, y: 0 };
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                UpdateLayeredWindow(hwnd, null_mut(), &pos, &size, dc, &src, 0, &blend, ULW_ALPHA);
+            }
+        }
+    }
+    *last = Some((hash, x, y));
+}
