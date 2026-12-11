@@ -1,4 +1,4 @@
-STICK DUEL v2.13 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.14 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -33,6 +33,21 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Toàn Phong Cước (đá xoay bay lên) - Băng Phong Ấn (đóng băng đối thủ, đánh vào thì vỡ băng)
   Hồi Phong Nhận (phi đao bay đi rồi quay về) - Liên Hoàn Khí Đạn (bắn khí đạn liên tục)
   Địa Liệt Trảm (vết nứt chạy trên đất rồi nổ) - Phi Long Quật Địa (tóm, nhảy lên, quật xuống)
+  MỚI v2.14:
+    - Bay thật giữa màn hình: khi có cánh thì bay qua cửa sổ, không đáp
+      xuống nóc cửa sổ nữa.
+    - Hoạt ảnh bay đẹp hơn: đập cánh xuống nhanh, nâng lên chậm; thân nhấp
+      nhô theo nhịp cánh; nghiêng người theo hướng lướt; vệt gió từ đầu cánh
+      khi lao đi; lông vũ rụng đung đưa; trúng đòn thì lông vũ tung ra.
+    - Cất cánh bằng một cú đập cánh (không lộn nhào). Bị đánh văng thì cánh
+      hãm đà, lộn người lấy lại thăng bằng, không nằm giữa trời.
+    - Chiêu khi bay: chiêu cần mặt đất tự đổi sang chiêu trên không
+      (Chấn Địa -> Toàn Phong Cước, Băng Trụ -> Khí Đạn, Thủy Long Ba ->
+      Nguyệt Nhận, Thạch Bích / Địa Liệt -> Phong Nhận, Mặc Ảnh Độn ->
+      Ẩn Thân Bộ, Phi Bích Cước -> Phi Tiêu). Ưu tiên chiêu bay và áp sát.
+      Không còn bụi đất, vết mực đọng lơ lửng giữa trời.
+    - Cân bằng lại cho lượt bay; máu 460.
+
   MỚI v2.13:
     - BỎ đài khí. Thay bằng ĐÔI CÁNH: định kỳ hai võ sĩ bung cánh mực,
       bay lên giữa màn hình và đánh nhau lơ lửng trên không, mọi đòn và
@@ -43,7 +58,7 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   MỚI v2.12:
     - Hiệu ứng chiêu đậm và rực màu hơn hẳn, màu hệ sâu hơn.
     - Tăng nộ: hồi nộ nhanh gấp đôi, đánh trúng / bị trúng được nhiều nộ hơn,
-      tung chiêu thường xuyên hơn. Máu tăng lên 370 để trận không quá ngắn.
+      tung chiêu thường xuyên hơn. Máu tăng để trận không quá ngắn.
 
   MỚI v2.11:
     - Sửa giật lag: Toàn Phong Hộ Thể, Kết Giới, Hắc Động, Kim Cương Thuẫn

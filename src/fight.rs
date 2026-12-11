@@ -29,7 +29,7 @@ fn is_sky(k: Option<isize>) -> bool {
     k.is_some_and(|k| k <= SKY_KEY)
 }
 /// Máu tối đa (trâu: một hiệp kéo dài khoảng 1,5–2 phút).
-pub const HP: f32 = 370.0;
+pub const HP: f32 = 460.0;
 const RALLY_BUFF: i32 = 360;
 const RALLY_HEAL: f32 = 0.06;
 
@@ -312,6 +312,17 @@ fn support(plats: &[Plat], floor: f32, x: f32, y0: f32, y1: f32) -> Option<(f32,
         }
     }
     best
+}
+
+/// Như ground_below nhưng bỏ qua tầng bay vô hình (mực, đá rơi thật xuống đất).
+fn ground_below_solid(plats: &[Plat], floor: f32, x: f32, y: f32) -> f32 {
+    let mut g = floor;
+    for p in plats {
+        if p.key > SKY_KEY && x >= p.l && x <= p.r && p.top >= y - 2.0 && p.top < g {
+            g = p.top;
+        }
+    }
+    g
 }
 
 /// Mặt đất gần nhất bên dưới điểm (x, y).
@@ -735,6 +746,8 @@ enum FxK {
     Glass { r: f32, seed: u32 },
     /// Vòng tròn thiền vẽ bằng bút lông phía sau trận đấu.
     Enso { r: f32, a0: f32, col: Rgb },
+    /// Lông vũ rơi lả tả, đung đưa.
+    Feather { vx: f32, vy: f32, col: Rgb, rot: f32 },
 }
 
 #[derive(Clone)]
@@ -803,6 +816,11 @@ pub struct Duel {
     sky_cd: i32,
     /// Độ mọc cánh (0..1) của mỗi võ sĩ.
     wing: [f32; 2],
+    /// Pha vỗ cánh tích luỹ.
+    wph: [f32; 2],
+    /// Thống kê: sát thương gây ra [võ sĩ][0 = dưới đất, 1 = đang bay].
+    #[allow(dead_code)]
+    pub fdmg: [[f32; 2]; 2],
 }
 
 impl Duel {
@@ -843,6 +861,8 @@ impl Duel {
             sky: Vec::new(),
             sky_cd: 900,
             wing: [0.0; 2],
+            wph: [0.0; 2],
+            fdmg: [[0.0; 2]; 2],
         };
         d.f[1].think = 55;
         d.f[1].style = 1;
@@ -886,6 +906,12 @@ impl Duel {
             .collect()
     }
 
+    #[allow(dead_code)]
+    pub fn sky_dbg(&self) -> String {
+        let top = self.plats.iter().find(|p| p.key == SKY_KEY).map(|p| p.top);
+        format!("sky {:?} wing {:.2},{:.2} f0 y{:.0} plat{:?} st{:?} | f1 y{:.0} plat{:?} st{:?}", top, self.wing[0], self.wing[1], self.f[0].b.y, self.f[0].plat.map(|k| k <= SKY_KEY), self.f[0].st, self.f[1].b.y, self.f[1].plat.map(|k| k <= SKY_KEY), self.f[1].st)
+    }
+
     fn sync_plats(&mut self) {
         let mut all = self.wins.clone();
         all.extend(self.sky_plats());
@@ -925,11 +951,27 @@ impl Duel {
             }
         }
         let on = self.sky.first().is_some_and(|s| s.life - s.t > 40);
+        #[allow(clippy::needless_range_loop)]
         for k in 0..2 {
             let tgt = if on && !self.f[k].ko { 1.0 } else { 0.0 };
             self.wing[k] += (tgt - self.wing[k]) * 0.06;
             if self.wing[k] < 0.01 && tgt == 0.0 {
                 self.wing[k] = 0.0;
+            }
+            if self.wing[k] > 0.0 {
+                let f = &self.f[k];
+                let busy = !f.b.ground || f.st == St::Run || f.b.vx.abs() > 0.05 * hu;
+                let sp = if busy { 0.3 } else { 0.14 };
+                let before = (self.wph[k] / std::f32::consts::TAU) as i32;
+                self.wph[k] += sp;
+                // Mỗi nhịp vỗ đôi khi rụng một chiếc lông.
+                if (self.wph[k] / std::f32::consts::TAU) as i32 != before && self.wing[k] > 0.6 && !f.under() {
+                    let (x, y, face) = (f.b.x, f.b.y, f.b.face);
+                    let r = [self.rnd(), self.rnd()];
+                    if r[0] < if busy { 0.2 } else { 0.08 } {
+                        self.fx.push(fx(FxK::Feather { vx: -face * hu * 0.02 * r[1], vy: -hu * 0.01, col: SCARF[k], rot: r[1] * 6.0 }, x - face * hu * 0.35, y - hu * 0.85, 110));
+                    }
+                }
             }
         }
         if had || !self.sky.is_empty() {
@@ -949,12 +991,13 @@ impl Duel {
         let sh = pl.pt(j.shoulder);
         let nk = pl.pt(j.neck);
         let a = (sh.0 * 0.6 + nk.0 * 0.4 - bd.face * hu * 0.03, sh.1 * 0.6 + nk.1 * 0.4);
-        let fast = !f.b.ground || f.st == St::Run || bd.vx.abs() > 0.05 * hu;
-        let sp = if fast { 0.42 } else { 0.16 };
+        let _ = f;
         let col = SCARF[i];
         let th = (hu * 0.03).max(2.0);
         for (wing, ph, dark) in [(0, 0.5f32, 0.35f32), (1, 0.0, 0.0)] {
-            let flap = (self.tick as f32 * sp + ph + i as f32 * 1.3).sin();
+            // Vỗ xuống nhanh, nâng lên chậm.
+            let q = self.wph[i] + ph;
+            let flap = (q - 0.45 * q.cos()).sin();
             let ang = 0.75 + 0.55 * flap + if wing == 0 { 0.25 } else { 0.0 };
             let (dx, dy) = (-bd.face * ang.cos(), -ang.sin());
             let l1 = hu * 0.42 * w;
@@ -1006,6 +1049,13 @@ impl Duel {
             }
             cv.line(a.0, a.1, el.0, el.1, th * 1.3, ink, 1.0);
             cv.line(el.0, el.1, tip.0, tip.1, th, ink, 1.0);
+            // Vệt gió từ đầu cánh khi lao đi.
+            if wing == 1 && bd.vx.abs() > 0.08 * hu {
+                let k = ((bd.vx.abs() - 0.08 * hu) / (0.1 * hu)).min(1.0);
+                let last = prim[n - 1].1;
+                cv.line(last.0, last.1, last.0 - bd.vx * 9.0, last.1 - bd.vy * 9.0, (hu * 0.012).max(1.0), 0xFFFFFF, 0.55 * k);
+                cv.line(tip.0, tip.1, tip.0 - bd.vx * 6.0, tip.1 - bd.vy * 6.0, (hu * 0.01).max(0.8), 0xFFFFFF, 0.4 * k);
+            }
             // Đầu lông rực màu khăn, sáng dần ra đầu cánh.
             cv.vivid = VIV;
             for (k, &(p0, p1)) in prim.iter().enumerate() {
@@ -1145,6 +1195,11 @@ impl Duel {
         self.separate();
         self.update_domain();
         self.update_ko();
+        // Bụi đất giữa trời vô lý: bỏ bụi mới sinh trên tầng bay.
+        if let Some(top) = self.plats.iter().find(|p| p.key == SKY_KEY).map(|p| p.top) {
+            let hu = self.hu;
+            self.fx.retain(|e| !(e.t == 0 && matches!(e.k, FxK::Dust { .. }) && (e.y - top).abs() < hu * 0.35));
+        }
     }
 
     fn update_ko(&mut self) {
@@ -1228,6 +1283,7 @@ impl Duel {
         let quiet = self.paused || self.ko_t > 0 || ost == St::Held;
         let view = self.view(i);
         let behind = ((self.f[o].hp - self.f[i].hp) / HP).max(0.0);
+        let winged = self.wing[i] > 0.5;
         let sky_main = self.plats.iter().find(|p| p.key == SKY_KEY).copied().filter(|_| self.sky.first().is_some_and(|s| s.life - s.t > 180));
         let mut act = Act::None;
         {
@@ -1470,7 +1526,12 @@ impl Duel {
                     f.b.target = sk::HURT;
                     f.b.target[SPIN] = f.b.pose[SPIN];
                     f.k = 0.3;
-                    if !f.ko && f.t > 18 && f.b.vy > 0.0 && rs[0] < 0.07 {
+                    if winged && !f.ko {
+                        // Cánh hãm đà văng.
+                        f.b.vy *= 0.95;
+                        f.b.vx *= 0.97;
+                    }
+                    if !f.ko && f.t > if winged { 10 } else { 18 } && f.b.vy > 0.0 && rs[0] < if winged { 0.22 } else { 0.07 } {
                         // Lộn người tiếp đất.
                         f.b.pose[SPIN] = (f.b.pose[SPIN] + 180.0).rem_euclid(360.0) - 180.0;
                         f.set(St::Jump);
@@ -1612,6 +1673,11 @@ impl Duel {
                 f.b.x += f.b.vx;
                 f.b.y += f.b.vy;
                 let mut landed = None;
+                // Có cánh: bay qua nóc cửa sổ, chỉ dừng ở tầng bay giữa trời.
+                if winged && f.b.ground && f.plat.is_some() && !is_sky(f.plat) {
+                    f.b.ground = false;
+                    f.plat = None;
+                }
                 if f.b.ground {
                     let sup = match f.plat {
                         None => Some(floor),
@@ -1628,7 +1694,12 @@ impl Duel {
                         }
                     }
                 } else if f.b.vy >= 0.0 {
-                    landed = support(&self.plats, floor, f.b.x, y0, f.b.y);
+                    landed = if winged {
+                        let sky: Vec<Plat> = self.plats.iter().filter(|p| p.key <= SKY_KEY).copied().collect();
+                        support(&sky, floor, f.b.x, y0, f.b.y)
+                    } else {
+                        support(&self.plats, floor, f.b.x, y0, f.b.y)
+                    };
                 }
                 if let Some((gy, key)) = landed {
                     let was_air = true;
@@ -1650,6 +1721,11 @@ impl Duel {
                                     f.b.vy = -vy * 0.35;
                                     f.b.ground = false;
                                     f.b.vx *= 0.6;
+                                } else if is_sky(key) && !f.ko {
+                                    // Đang bay: lộn người lấy lại thăng bằng, không nằm giữa trời.
+                                    f.set(St::Idle);
+                                    f.think = 6;
+                                    self.fx.push(fx(FxK::Ring { r: hu * 0.45, col: mix(SCARF[i], 0xFFFFFF, 0.5) }, f.b.x, f.b.y - hu * 0.5, 14));
                                 } else {
                                     f.set(St::Down);
                                     f.stun = 30 + (rs[1] * 40.0) as i32;
@@ -1705,6 +1781,7 @@ impl Duel {
                 self.start_move(i, m, chain);
             }
             Act::Skill(s) => {
+                let s = if self.wing[i] > 0.5 { air_alt(s).unwrap_or(s) } else { s };
                 if self.f[i].sealed > 0 && self.f[i].forced.is_none() {
                     self.f[i].think = 6;
                 } else {
@@ -1832,6 +1909,12 @@ impl Duel {
         let tup = -vy0 / g;
         let tdn = (2.0 * (ty - apex).max(0.0) / g).sqrt();
         let vx = ((tx - x) / (tup + tdn).max(1.0)).clamp(-0.35 * hu, 0.35 * hu);
+        let winged = self.wing[i] > 0.3;
+        if winged {
+            // Đập cánh cất mình: vòng gió dưới chân.
+            self.fx.push(fx(FxK::Ring { r: hu * 0.4, col: 0xEAF6FF }, x, y, 14));
+            self.wph[i] += 1.5;
+        }
         for s in [-1.0, 1.0] {
             self.fx.push(fx(FxK::Dust { r: hu * 0.08, vx: s * hu * 0.015 }, x, y, 20));
         }
@@ -1844,7 +1927,9 @@ impl Duel {
         f.plat = None;
         f.jump_atk = atk;
         f.b.face = sgn(vx);
-        if y - apex > 2.5 * hu {
+        if winged {
+            f.flip = 0;
+        } else if y - apex > 2.5 * hu {
             f.flip = 20;
             f.spin_v = -f.b.face * 18.0;
         }
@@ -3655,13 +3740,24 @@ impl Duel {
         let src = self.src.take().or(if self.f[a].st == St::Skill { Some(self.f[a].sk) } else { None });
         let hp0 = self.f[d].hp;
         let dmg = dmg * src.map_or(0.85, sk_mult);
+        // Hỏa Phong cận chiến chịu thiệt khi đối thủ thả diều (nhất là trên không): bù nhẹ.
+        let dmg = if self.f[a].style == 0 { dmg * if self.wing[a] > 0.5 { 1.09 } else { 1.03 } } else { dmg };
         let ok = self.hit_inner(a, d, dir, dmg, kb, heavy, launch, at, unblock, freeze);
         if ok && !self.f[d].ko {
             self.chain(a, d, src, heavy, launch);
         }
         let lost = hp0 - self.f[d].hp;
         if lost > 0.0 {
+            self.fdmg[a][usize::from(self.wing[a] > 0.5)] += lost;
             self.st_dmg[src.map_or(NSK - 1, sk_idx)] += lost;
+        }
+        // Trúng đòn khi đang bay: lông vũ tung ra.
+        if ok && self.wing[d] > 0.5 && (heavy || self.rnd() < 0.3) {
+            for q in 0..if heavy { 3 } else { 1 } {
+                let r = self.rnd();
+                let col = if q % 2 == 0 { SCARF[d] } else { 0xFFFFFF };
+                self.fx.push(fx(FxK::Feather { vx: dir * self.hu * (0.02 + 0.03 * r), vy: -self.hu * (0.02 + 0.02 * r), col, rot: r * 6.0 }, at.0, at.1, 100));
+            }
         }
         // Tia nổ mang màu hệ của chiêu khi trúng.
         if ok {
@@ -4601,7 +4697,7 @@ impl Duel {
                         *vy += GRAV * hu * 0.8;
                         e.x += *vx;
                         e.y += *vy;
-                        let g = ground_below(plats, floor, e.x, y0);
+                        let g = ground_below_solid(plats, floor, e.x, y0);
                         if e.y >= g {
                             e.y = g;
                             *land = true;
@@ -4614,6 +4710,14 @@ impl Duel {
                     *vx *= 0.96;
                     e.x += *vx;
                     e.y += *vy;
+                }
+                FxK::Feather { vx, vy, rot, .. } => {
+                    *vy = (*vy + GRAV * hu * 0.15).min(hu * 0.012);
+                    *vx *= 0.95;
+                    let sway = (e.t as f32 * 0.09 + *rot * 3.0).sin();
+                    e.x += *vx + sway * hu * 0.008;
+                    e.y += *vy;
+                    *rot += sway * 0.03;
                 }
                 FxK::Dust { vx, .. } => {
                     e.x += *vx;
@@ -4713,7 +4817,7 @@ impl Duel {
                 FxK::Spark { .. } => "Spark", FxK::Dust { .. } => "Dust", FxK::Smoke { .. } => "Smoke", FxK::Ring { .. } => "Ring",
                 FxK::Log { .. } => "Log", FxK::Bolt { .. } => "Bolt", FxK::Ember { .. } => "Ember", FxK::Rock { .. } => "Rock",
                 FxK::Speed { .. } => "Speed", FxK::Fist { .. } => "Fist", FxK::Star { .. } => "Star", FxK::Shard { .. } => "Shard",
-                FxK::Burst { .. } => "Burst", FxK::Ink { .. } => "Ink", FxK::Brush { .. } => "Brush", FxK::Glass { .. } => "Glass", FxK::Enso { .. } => "Enso",
+                FxK::Burst { .. } => "Burst", FxK::Ink { .. } => "Ink", FxK::Brush { .. } => "Brush", FxK::Glass { .. } => "Glass", FxK::Enso { .. } => "Enso", FxK::Feather { .. } => "Feather",
             };
             let _ = n;
             *m.entry(name.to_string()).or_default() += 1;
@@ -4874,7 +4978,7 @@ impl Duel {
     fn lag_fx<'a>(&self, e: &'a Fx) -> std::borrow::Cow<'a, Fx> {
         let l = self.lag();
         let v = match &e.k {
-            FxK::Shard { vx, vy, .. } | FxK::Ember { vx, vy, .. } | FxK::Rock { vx, vy, .. } => (*vx, *vy),
+            FxK::Shard { vx, vy, .. } | FxK::Ember { vx, vy, .. } | FxK::Rock { vx, vy, .. } | FxK::Feather { vx, vy, .. } => (*vx, *vy),
             FxK::Ink { vx, vy, land: false, .. } => (*vx, *vy),
             FxK::Dust { vx, .. } => (*vx, 0.0),
             _ => return std::borrow::Cow::Borrowed(e),
@@ -4918,7 +5022,12 @@ impl Duel {
         let mut bd = self.disp(i);
         let hover = is_sky(f.plat) && f.b.ground;
         if hover {
-            bd.y -= hu * (0.06 + 0.05 * (self.tick as f32 * 0.07 + i as f32 * 2.0).sin());
+            // Thân nhấc lên khi cánh đập xuống, chùng xuống khi cánh nâng.
+            let q = self.wph[i];
+            let flap = (q - 0.45 * q.cos()).sin();
+            bd.y -= hu * (0.12 - 0.06 * flap);
+            // Nghiêng người theo hướng lướt.
+            bd.pose[SPIN] += (bd.vx / hu * 120.0 * bd.face).clamp(-18.0, 18.0);
         }
         // Vệt vũ khí (lưỡi liềm xám).
         let n = f.wtrail.len();
@@ -5422,6 +5531,8 @@ struct View {
     reflex: f32,
     /// Đối thủ thường bắn từ xa (để tự áp sát).
     zoner: bool,
+    /// Đang trong lượt không chiến (có cánh).
+    fly: bool,
 }
 
 impl Duel {
@@ -5517,6 +5628,7 @@ impl Duel {
             zone,
             reflex: base + if f.hp < HP * 0.35 { 0.06 } else { 0.0 },
             zoner: f.hurt_proj > f.hurt_melee * 1.5 + 10.0,
+            fly: self.wing[i] > 0.5,
         }
     }
 }
@@ -5810,7 +5922,36 @@ fn skill_score(s: Sk, f: &Fighter, v: &View) -> f32 {
     if s == Sk::Shuriken {
         sc *= 0.35;
     }
+    if v.fly {
+        if air_alt(s).is_some() {
+            sc = 0.0;
+        } else if aerial(s) {
+            // Hỏa Phong đánh áp sát: trên không càng ham chiêu bay, chiêu cận chiến.
+            sc *= if f.style == 0 { 2.4 } else { 1.4 };
+        }
+    }
     sc.max(0.0)
+}
+
+/// Chiêu cần mặt đất -> chiêu thay thế khi đang bay (nội lực không cao hơn).
+fn air_alt(s: Sk) -> Option<Sk> {
+    match s {
+        Sk::Quake => Some(Sk::Heli),
+        Sk::IceSpikes => Some(Sk::Blasts),
+        Sk::Tide => Some(Sk::Wave),
+        Sk::Pillar | Sk::Fissure => Some(Sk::Blades),
+        Sk::InkDive => Some(Sk::Vanish),
+        Sk::WallRun => Some(Sk::Shuriken),
+        _ => None,
+    }
+}
+
+/// Chiêu hợp đánh trên không.
+fn aerial(s: Sk) -> bool {
+    matches!(
+        s,
+        Sk::Heli | Sk::Crane | Sk::Tornado | Sk::SkyBolt | Sk::Crows | Sk::Dragon | Sk::Lightning | Sk::SwordRain | Sk::Flash | Sk::Blink | Sk::Sphere | Sk::Meteor | Sk::Tiger | Sk::Shoulder
+    )
 }
 
 /// Chọn chiêu có trọng số (điểm bình phương: chiêu hợp lý được chọn nhiều hơn hẳn).
@@ -5916,7 +6057,7 @@ fn decide(f: &mut Fighter, v: &View, r: [f32; 4]) -> Act {
         return Act::Hop;
     }
     // Lam Vũ giữ khoảng cách để bắn.
-    if !agg && d < 1.2 && f.en > 25.0 && r[1] < 0.22 && !v.o_frozen {
+    if !agg && !v.fly && d < 1.2 && f.en > 25.0 && r[1] < 0.22 && !v.o_frozen {
         return Act::Hop;
     }
     if d > 1.05 {
@@ -6435,6 +6576,16 @@ fn draw_fx(cv: &mut Canvas, e: &Fx, hu: f32) {
     let fade = 1.0 - k;
     let ow = (hu * 0.012).max(1.0);
     match &e.k {
+        FxK::Feather { col, rot, .. } => {
+            let a = (k * 6.0).min(1.0) * (fade * 2.5).min(1.0);
+            let l = hu * 0.14;
+            let (c, sn) = ((rot + 1.2).cos(), (rot + 1.2).sin());
+            let (x0, y0, x1, y1) = (e.x - c * l * 0.5, e.y - sn * l * 0.5, e.x + c * l * 0.5, e.y + sn * l * 0.5);
+            let th = (hu * 0.022).max(1.4);
+            cv.line(x0, y0, x1, y1, th + 1.0, RIM, 0.8 * a);
+            cv.line(x0, y0, x1, y1, th, INK, a);
+            cv.line(x0 + (x1 - x0) * 0.6, y0 + (y1 - y0) * 0.6, x1, y1, th * 0.7, *col, a);
+        }
         FxK::Spark { r, col, ang } => {
             let rr = r * (0.7 + 0.5 * k);
             cv.glow_disc(e.x, e.y, rr * 1.6, *col, 0.95 * fade);
