@@ -604,6 +604,13 @@ impl Pet {
         self.say_timer = (150 + n * 6).min(480);
     }
 
+    /// Như `say` nhưng giữ lâu hơn, đủ để đọc thẻ từ vựng (tối đa ~15 giây).
+    pub fn say_long(&mut self, text: &str) {
+        self.say(text);
+        let n = text.chars().count() as i32;
+        self.say_timer = (300 + n * 8).min(900);
+    }
+
     fn pick<'a>(&mut self, list: &[&'a str]) -> &'a str {
         let k = self.rand(0, list.len() as i32) as usize;
         list[k]

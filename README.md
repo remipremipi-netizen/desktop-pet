@@ -24,6 +24,12 @@ Những con pixel màu cam sống trên màn hình Windows. Viết bằng Rust +
 - **Chơi bóng**: quả bóng bãi biển nảy trên màn hình, các con đuổi theo và đá; kéo/ném bóng được bằng chuột
 - **Thời tiết & mùa**: thỉnh thoảng mưa (che ô), tháng 12 có tuyết (đội mũ len, nặn người tuyết), Tết giơ lì xì và bắn pháo hoa, chúc Giáng sinh / năm mới
 - **Báo pin & mạng**: pin còn 20% / 10% thì nhắc cắm sạc, cắm sạc thì vui; mất mạng thì buồn, có mạng lại thì nhảy cẫng lên
+- **Học tiếng Anh**: chuột phải con vật (hoặc icon khay) > Học tiếng Anh
+  - *Học một từ mới*: con vật giơ thẻ từ trong bong bóng (từ = nghĩa + câu ví dụ)
+  - *Đố vui*: con vật hỏi nghĩa của từ, bạn chọn 1 trong 4 đáp án ngay trong menu; đúng thì nó thả tim, sai thì nó nói lại đáp án
+  - *Tự dạy / ôn từ* mỗi 10/20/30/60 phút (mặc định 30): xen kẽ một từ mới và một câu ôn bài (hỏi trước, 10 giây sau tự nói đáp án); tạm nghỉ khi đang chạy phiên làm việc Pomodoro
+  - Nhớ tiến độ: trả lời đúng 3 lần liên tiếp là thuộc; từ hay sai được hỏi lại nhiều hơn
+  - Danh sách ~110 từ có sẵn, tự thêm/sửa trong `%LOCALAPPDATA%\DesktopPet\tu-vung.txt` (Học tiếng Anh > Sửa danh sách từ). Mỗi dòng `goal | mục tiêu | My goal is to learn 5 words a day.`
 - **Đổi màu**: 7 màu (cam, xanh dương, xanh lá, hồng, tím, vàng, xám), cho tất cả hoặc mỗi con một màu; đổi riêng từng con bằng chuột phải
 - Icon khay hệ thống, khởi động cùng Windows (HKCU), tự ẩn khi có game/video toàn màn hình
 
@@ -35,7 +41,7 @@ Những con pixel màu cam sống trên màn hình Windows. Viết bằng Rust +
 | Bấm nhẹ | Nhảy và thả tim |
 | Chuột phải | Menu hành động |
 | Thả file vào | Ăn |
-| Icon khay | Thêm con, ẩn/hiện, Pomodoro, nhắc nghỉ, bong bóng chat, màu, kích thước, tự khởi động, thoát |
+| Icon khay | Thêm con, ẩn/hiện, Pomodoro, nhắc nghỉ, học tiếng Anh, bong bóng chat, màu, kích thước, tự khởi động, thoát |
 | Chạy exe lần nữa | Thêm một con |
 
 ## Build
@@ -59,6 +65,7 @@ App được cài vào `%LOCALAPPDATA%\Programs\DesktopPet`, kèm shortcut trong
 - `src/bubble.rs` — bong bóng chat (cửa sổ layered, chữ vẽ bằng GDI)
 - `src/ball.rs` — quả bóng (cửa sổ layered, vật lý nảy, kéo/ném)
 - `src/schedule.rs` — đọc file lịch nhắc (có unit test)
+- `src/english.rs` — học tiếng Anh: danh sách từ, tiến độ, câu đố (có unit test)
 - `src/net.rs` — kiểm tra có Internet (Network List Manager)
 - `src/sys.rs` — màn hình, cửa sổ, CPU/RAM, registry HKCU
 - `src/audio.rs` — đo âm lượng loa để nhảy theo nhạc

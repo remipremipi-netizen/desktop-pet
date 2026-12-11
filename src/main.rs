@@ -4,7 +4,7 @@
 // Chuột trái: kéo thả / ném (bấm nhẹ để nhảy). Chuột phải: menu hành động.
 // Kéo file thả vào con vật: nó "ăn" (chỉ là hoạt ảnh, file KHÔNG bị đụng tới).
 // Icon ở khay hệ thống: thêm con, ẩn/hiện, kích thước, màu, bong bóng chat,
-// nhắc nghỉ ngơi, Pomodoro, khởi động cùng Windows, thoát.
+// nhắc nghỉ ngơi, Pomodoro, học tiếng Anh, khởi động cùng Windows, thoát.
 
 #![windows_subsystem = "windows"]
 
@@ -12,6 +12,7 @@ mod audio;
 mod ball;
 mod bubble;
 mod draw;
+mod english;
 mod net;
 mod pet;
 mod schedule;
@@ -90,6 +91,17 @@ const M_SNOW_NOW: i32 = 172;
 const M_CLEAR_NOW: i32 = 173;
 const M_ALERTS: i32 = 180;
 const M_BALL_AWAY: i32 = 190;
+// Học tiếng Anh
+const M_ENG_LEARN: i32 = 200;
+const M_ENG_QUIZ: i32 = 201;
+const M_ENG_EDIT: i32 = 202;
+// Tự dạy từ: M_ENG_EVERY + chỉ số trong ENG_CHOICES.
+const M_ENG_EVERY: i32 = 210;
+const ENG_CHOICES: [u32; 5] = [0, 10, 20, 30, 60];
+// Đáp án trong menu đố vui: M_QUIZ_ANS + chỉ số đáp án.
+const M_QUIZ_ANS: i32 = 220;
+/// Thời gian chờ trước khi con vật tự nói đáp án khi ôn bài.
+const ENG_REVEAL_SECS: u64 = 10;
 
 const POMO_WORK: u64 = 25 * 60;
 const POMO_BREAK: u64 = 5 * 60;
@@ -159,6 +171,20 @@ struct App {
     /// Ngày (yyyymmdd) đã chúc Tết / Giáng sinh.
     greeted: u32,
     seconds: u64,
+    /// Học tiếng Anh.
+    words: Vec<english::Word>,
+    words_mtime: Option<std::time::SystemTime>,
+    eng_prog: english::Progress,
+    /// Tự dạy/ôn một từ mỗi bao nhiêu phút (0 = tắt).
+    eng_min: u32,
+    eng_next: Instant,
+    /// Lần tự động tiếp theo là ôn bài (đố) thay vì dạy từ mới.
+    eng_review: bool,
+    /// Đáp án sẽ nói sau khi hỏi ôn bài.
+    eng_reveal: Option<(Instant, String)>,
+    /// Số câu đố trả lời đúng / tổng số câu.
+    eng_right: u32,
+    eng_total: u32,
 }
 
 thread_local! {
@@ -358,6 +384,7 @@ impl App {
     /// Kiểm tra hẹn giờ (mỗi giây).
     fn timers(&mut self) {
         let now = Instant::now();
+        self.eng_timers(now);
         if self.remind_min > 0 && now >= self.remind_next && !self.fs_hidden {
             self.remind_next = now + Duration::from_secs(self.remind_min as u64 * 60);
             let k = (self.rand() % REMIND_TEXTS.len() as u64) as usize;
@@ -427,6 +454,227 @@ impl App {
     fn edit_schedule(&mut self) {
         self.load_schedule(false);
         sys::open_file(&Self::sched_path().to_string_lossy());
+    }
+
+    // ---------- Học tiếng Anh ----------
+
+    fn words_path() -> std::path::PathBuf {
+        sys::data_dir().join("tu-vung.txt")
+    }
+
+    fn progress_path() -> std::path::PathBuf {
+        sys::data_dir().join("tien-do-tieng-anh.txt")
+    }
+
+    /// Đọc lại danh sách từ nếu file đã đổi (tạo file mẫu nếu chưa có).
+    fn load_words(&mut self, force: bool) {
+        let path = Self::words_path();
+        if !path.exists() {
+            let mut data = vec![0xEF, 0xBB, 0xBF];
+            data.extend_from_slice(english::DEFAULT_FILE.replace('\n', "\r\n").as_bytes());
+            let _ = std::fs::write(&path, data);
+        }
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if !force && mtime == self.words_mtime && !self.words.is_empty() {
+            return;
+        }
+        self.words_mtime = mtime;
+        let words = std::fs::read(&path)
+            .map(|b| english::parse(&String::from_utf8_lossy(&b)))
+            .unwrap_or_default();
+        // File hỏng/rỗng: vẫn học được bằng danh sách có sẵn.
+        self.words = if words.is_empty() {
+            english::parse(english::DEFAULT_FILE)
+        } else {
+            words
+        };
+    }
+
+    fn load_progress(&mut self) {
+        if let Ok(b) = std::fs::read(Self::progress_path()) {
+            self.eng_prog = english::Progress::parse(&String::from_utf8_lossy(&b));
+        }
+    }
+
+    fn save_progress(&self) {
+        let _ = std::fs::write(Self::progress_path(), self.eng_prog.serialize());
+    }
+
+    fn edit_words(&mut self) {
+        self.load_words(false);
+        sys::open_file(&Self::words_path().to_string_lossy());
+    }
+
+    fn set_eng_every(&mut self, minutes: u32) {
+        self.eng_min = minutes;
+        sys::set_setting("English", minutes);
+        self.eng_next = Instant::now() + Duration::from_secs(minutes as u64 * 60);
+    }
+
+    /// "Đã thuộc 12/110 từ · Đố đúng 30/41".
+    fn eng_status(&self) -> String {
+        let mut s = format!(
+            "Đã thuộc {}/{} từ",
+            self.eng_prog.count_learned(&self.words),
+            self.words.len()
+        );
+        if self.eng_total > 0 {
+            s += &format!(" · Đố đúng {}/{}", self.eng_right, self.eng_total);
+        }
+        s
+    }
+
+    /// Con vật sẽ nói: con được chọn, không có thì con đầu tiên.
+    fn speaker(&mut self, hwnd: Option<HWND>) -> Option<&mut Pet> {
+        let i = hwnd
+            .and_then(|h| self.pets.iter().position(|p| p.hwnd == h))
+            .or_else(|| self.pets.iter().position(|p| p.parent.is_none()))?;
+        self.pets.get_mut(i)
+    }
+
+    /// Dạy một từ mới: con vật giơ thẻ từ trong bong bóng.
+    fn eng_teach(&mut self, hwnd: Option<HWND>) {
+        self.load_words(false);
+        let r = self.rand();
+        let Some(i) = self.eng_prog.next_new(&self.words, r) else {
+            return;
+        };
+        let word = self.words[i].clone();
+        let tag = if self.eng_prog.get(&word) == 0 {
+            "Từ mới"
+        } else {
+            "Ôn lại"
+        };
+        self.eng_prog.mark_seen(&word);
+        self.save_progress();
+        self.eng_reveal = None;
+        let text = format!("{}: {}", tag, word.card());
+        if let Some(p) = self.speaker(hwnd) {
+            p.say_long(&text);
+        }
+    }
+
+    /// Ôn bài tự động: hỏi một từ đã học, lát sau tự nói đáp án.
+    fn eng_ask_review(&mut self) -> bool {
+        self.load_words(false);
+        let r = self.rand();
+        let seen: Vec<english::Word> = self
+            .words
+            .iter()
+            .filter(|w| self.eng_prog.get(w) > 0)
+            .cloned()
+            .collect();
+        let Some(i) = self.eng_prog.pick_quiz(&seen, r) else {
+            return false;
+        };
+        let w = seen[i].clone();
+        let (q, a) = if self.rand() % 2 == 0 {
+            (format!("Ôn bài: \"{}\" tiếng Anh là gì?", w.vi), w.card())
+        } else {
+            (format!("Ôn bài: \"{}\" nghĩa là gì?", w.en), w.card())
+        };
+        let Some(p) = self.speaker(None) else {
+            return false;
+        };
+        p.say(&q);
+        self.eng_reveal = Some((
+            Instant::now() + Duration::from_secs(ENG_REVEAL_SECS),
+            format!("Đáp án: {}", a),
+        ));
+        true
+    }
+
+    /// Hẹn giờ học tiếng Anh (mỗi giây).
+    fn eng_timers(&mut self, now: Instant) {
+        if let Some((at, _)) = &self.eng_reveal {
+            if now >= *at {
+                let (_, text) = self.eng_reveal.take().unwrap();
+                if self.shown {
+                    if let Some(p) = self.speaker(None) {
+                        p.say_long(&text);
+                    }
+                }
+            }
+        }
+        if self.eng_min == 0 || now < self.eng_next {
+            return;
+        }
+        self.eng_next = now + Duration::from_secs(self.eng_min as u64 * 60);
+        // Đang ẩn / có game toàn màn hình / đang chạy Pomodoro phiên làm việc: để lần sau.
+        let focusing = self.pomo.is_some_and(|p| p.work);
+        if !self.shown || focusing {
+            return;
+        }
+        let review = self.eng_review;
+        self.eng_review = !review;
+        if !(review && self.eng_ask_review()) {
+            self.eng_teach(None);
+        }
+    }
+
+    /// Tạo câu đố; con vật đọc câu hỏi. Trả về (câu hỏi, các đáp án, câu đố).
+    fn eng_new_quiz(&mut self, hwnd: Option<HWND>) -> Option<(String, Vec<String>, english::Quiz)> {
+        self.load_words(false);
+        let r = self.rand();
+        let i = self.eng_prog.pick_quiz(&self.words, r)?;
+        let mut rng = self.rng;
+        let quiz = english::Quiz::new(&self.words, i, || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        });
+        self.rng = rng | 1;
+        if quiz.choices.len() < 2 {
+            return None;
+        }
+        let q = quiz.question(&self.words);
+        let choices = (0..quiz.choices.len())
+            .map(|k| quiz.choice_text(&self.words, k))
+            .collect();
+        self.eng_reveal = None;
+        if let Some(p) = self.speaker(hwnd) {
+            p.say_long(&q);
+        }
+        Some((q, choices, quiz))
+    }
+
+    /// Chấm câu trả lời (`picked` = None: bỏ qua).
+    fn eng_answer(&mut self, hwnd: Option<HWND>, quiz: &english::Quiz, picked: Option<usize>) {
+        let Some(word) = self.words.get(quiz.word).cloned() else {
+            return;
+        };
+        let correct = picked.is_some_and(|k| quiz.is_correct(k));
+        if picked.is_some() {
+            self.eng_total += 1;
+            if correct {
+                self.eng_right += 1;
+            }
+            sys::set_setting("EngRight", self.eng_right);
+            sys::set_setting("EngTotal", self.eng_total);
+        }
+        self.eng_prog.answer(&word, correct);
+        self.save_progress();
+        let learned = self.eng_prog.learned(&word);
+        let Some(p) = self.speaker(hwnd) else {
+            return;
+        };
+        if correct {
+            let text = if learned {
+                format!("Correct! Bạn đã thuộc từ \"{}\" rồi!", word.en)
+            } else {
+                format!("Correct! {}", word.card())
+            };
+            p.say_long(&text);
+            p.cheer(4.0);
+            for _ in 0..3 {
+                p.spawn_heart();
+            }
+        } else if picked.is_some() {
+            p.say_long(&format!("Sai mất rồi... {}", word.card()));
+        } else {
+            p.say_long(&format!("Đáp án là: {}", word.card()));
+        }
     }
 
     fn set_weather(&mut self, w: Weather, minutes: u64) {
@@ -873,6 +1121,55 @@ fn add_color_menu(
     }
 }
 
+/// Đố vui: con vật hỏi, người dùng chọn đáp án trong menu hiện ngay tại con trỏ.
+unsafe fn run_quiz(owner: HWND, pet: Option<HWND>) {
+    let Some((question, choices, quiz)) = with_app(|a| a.eng_new_quiz(pet)).flatten() else {
+        return;
+    };
+    let mut m = MenuBuilder::new();
+    m.item(0, &question, false, false);
+    m.sep();
+    let letters = ["A", "B", "C", "D", "E", "F"];
+    for (i, c) in choices.iter().enumerate() {
+        let tag = letters.get(i).copied().unwrap_or("-");
+        m.item(
+            M_QUIZ_ANS + i as i32,
+            &format!("{}.  {}", tag, c),
+            true,
+            false,
+        );
+    }
+    m.sep();
+    m.item(M_QUIZ_ANS + 99, "Không biết, xem đáp án", true, false);
+    let cmd = m.show(owner);
+    let picked = (M_QUIZ_ANS..M_QUIZ_ANS + choices.len() as i32)
+        .contains(&cmd)
+        .then(|| (cmd - M_QUIZ_ANS) as usize);
+    with_app(|a| a.eng_answer(pet, &quiz, picked));
+}
+
+/// Menu con "Học tiếng Anh" (dùng chung cho menu con vật và menu khay).
+unsafe fn add_english_menu(m: &mut MenuBuilder, status: &str, every: u32) {
+    let mut em = MenuBuilder::new();
+    em.item(0, status, false, false);
+    em.sep();
+    em.item(M_ENG_LEARN, "Học một từ mới", true, false);
+    em.item(M_ENG_QUIZ, "Đố vui (chọn đáp án)", true, false);
+    em.sep();
+    let mut am = MenuBuilder::new();
+    for (i, mins) in ENG_CHOICES.iter().enumerate() {
+        let label = if *mins == 0 {
+            "Tắt".to_string()
+        } else {
+            format!("Mỗi {} phút", mins)
+        };
+        am.item(M_ENG_EVERY + i as i32, &label, true, every == *mins);
+    }
+    em.submenu(am, "Tự dạy / ôn từ");
+    em.item(M_ENG_EDIT, "Sửa danh sách từ...", true, false);
+    m.submenu(em, "Học tiếng Anh");
+}
+
 fn handle_common(cmd: i32, tray: HWND) {
     let n_colors = draw::COLORS.len() as i32;
     match cmd {
@@ -930,6 +1227,16 @@ fn handle_common(cmd: i32, tray: HWND) {
         M_BALL_AWAY => {
             with_app(|a| a.ball = None);
         }
+        M_ENG_LEARN => {
+            with_app(|a| a.eng_teach(None));
+        }
+        M_ENG_QUIZ => unsafe { run_quiz(tray, None) },
+        M_ENG_EDIT => {
+            with_app(|a| a.edit_words());
+        }
+        c if (M_ENG_EVERY..M_ENG_EVERY + ENG_CHOICES.len() as i32).contains(&c) => {
+            with_app(|a| a.set_eng_every(ENG_CHOICES[(c - M_ENG_EVERY) as usize]));
+        }
         c if (M_COLOR_ALL..=M_COLOR_ALL + n_colors).contains(&c) => {
             with_app(|a| a.set_color_mode((c - M_COLOR_ALL) as usize));
         }
@@ -954,6 +1261,12 @@ fn handle_common(cmd: i32, tray: HWND) {
 }
 
 unsafe fn show_pet_menu(hwnd: HWND) {
+    let Some((eng_status, eng_every)) = with_app(|a| {
+        a.load_words(false);
+        (a.eng_status(), a.eng_min)
+    }) else {
+        return;
+    };
     let Some((tray, count, is_baby, can_baby, base, color, status, has_ball, snowy)) =
         with_app(|a| {
             let p = a.pets.iter().find(|p| p.hwnd == hwnd)?;
@@ -994,6 +1307,7 @@ unsafe fn show_pet_menu(hwnd: HWND) {
     );
     m.item(M_DRIVE, "Lái ô tô", true, false);
     m.item(M_SNOWMAN, "Nặn người tuyết", snowy, false);
+    add_english_menu(&mut m, &eng_status, eng_every);
     m.sep();
     let actions: [(i32, &str); 15] = [
         (M_ROCKET, "Bay tên lửa"),
@@ -1060,6 +1374,10 @@ unsafe fn show_pet_menu(hwnd: HWND) {
         return;
     }
     match cmd {
+        M_ENG_LEARN => {
+            with_app(|a| a.eng_teach(Some(hwnd)));
+        }
+        M_ENG_QUIZ => run_quiz(hwnd, Some(hwnd)),
         M_BABY => {
             with_app(|a| {
                 let id = a.pets.iter_mut().find(|p| p.hwnd == hwnd).map(|p| {
@@ -1114,6 +1432,12 @@ unsafe fn show_tray_menu(tray: HWND) {
             a.pomo_status(),
             a.color_mode,
         )
+    }) else {
+        return;
+    };
+    let Some((eng_status, eng_every)) = with_app(|a| {
+        a.load_words(false);
+        (a.eng_status(), a.eng_min)
     }) else {
         return;
     };
@@ -1191,6 +1515,7 @@ unsafe fn show_tray_menu(tray: HWND) {
     sm.sep();
     sm.item(M_SCHED_EDIT, "Sửa lịch nhắc...", true, false);
     m.submenu(sm, "Lịch nhắc (ăn trưa, giải lao...)");
+    add_english_menu(&mut m, &eng_status, eng_every);
 
     let mut wm = MenuBuilder::new();
     wm.item(M_WEATHER_AUTO, "Tự đổi thời tiết", true, weather_auto);
@@ -1563,6 +1888,7 @@ fn main() {
             | 1;
         let (hour, minute) = sys::local_time();
         let remind_min = sys::get_setting("Remind", 0);
+        let eng_min = sys::get_setting("English", 30);
         let mut app = App {
             tray,
             icon,
@@ -1605,8 +1931,20 @@ fn main() {
             last_online: None,
             greeted: 0,
             seconds: 0,
+            words: Vec::new(),
+            words_mtime: None,
+            eng_prog: english::Progress::default(),
+            eng_min,
+            // Bài đầu tiên 2 phút sau khi mở app.
+            eng_next: Instant::now() + Duration::from_secs(120),
+            eng_review: false,
+            eng_reveal: None,
+            eng_right: sys::get_setting("EngRight", 0),
+            eng_total: sys::get_setting("EngTotal", 0),
         };
         app.load_schedule(true);
+        app.load_words(true);
+        app.load_progress();
         app.add_pet();
         if let Some(p) = app.pets.first_mut() {
             p.hunger = (sys::get_setting("Hunger", 30) as f32).clamp(0.0, 100.0);

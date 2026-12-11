@@ -19,8 +19,14 @@ Không cần quyền admin. Có 2 cách dùng:
 - Rê chuột lên con vật ~1 giây: nó nói mức no bụng và độ vui.
 - Lịch nhắc tự đặt (ăn trưa, giải lao...): icon khay > Lịch nhắc > Sửa lịch nhắc.
   Mỗi dòng dạng:  11:30 T2-T6 Đến giờ ăn trưa rồi!   Lưu file là xong.
+- Học tiếng Anh: chuột phải con vật > Học tiếng Anh.
+  + Học một từ mới: con vật giơ thẻ từ (từ = nghĩa + câu ví dụ).
+  + Đố vui: chọn 1 trong 4 đáp án; đúng 3 lần liên tiếp là thuộc từ đó.
+  + Tự dạy / ôn từ mỗi 10-60 phút (mặc định 30 phút, tắt được).
+  + Tự thêm từ: Học tiếng Anh > Sửa danh sách từ. Mỗi dòng dạng:
+      goal | mục tiêu | My goal is to learn 5 words a day.
 - Icon ở khay hệ thống (góc phải taskbar): thêm con, ẩn/hiện, Pomodoro,
-  nhắc nghỉ ngơi, lịch nhắc, thời tiết, báo pin/mạng,
+  nhắc nghỉ ngơi, lịch nhắc, học tiếng Anh, thời tiết, báo pin/mạng,
   bong bóng chat, màu sắc, kích thước,
   khởi động cùng Windows, thoát.
 - Chạy exe thêm lần nữa khi app đang mở: thêm một con.
