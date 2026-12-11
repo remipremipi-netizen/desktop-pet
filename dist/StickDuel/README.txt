@@ -1,4 +1,4 @@
-STICK DUEL v2.11 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.12 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -33,6 +33,14 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Toàn Phong Cước (đá xoay bay lên) - Băng Phong Ấn (đóng băng đối thủ, đánh vào thì vỡ băng)
   Hồi Phong Nhận (phi đao bay đi rồi quay về) - Liên Hoàn Khí Đạn (bắn khí đạn liên tục)
   Địa Liệt Trảm (vết nứt chạy trên đất rồi nổ) - Phi Long Quật Địa (tóm, nhảy lên, quật xuống)
+  MỚI v2.12:
+    - KHÔNG CHIẾN: định kỳ hiện 3 đài khí phát sáng giữa màn hình, hai võ sĩ
+      bay vọt lên đánh nhau giữa không trung, không cần cửa sổ. Bị đánh rơi
+      thì nhảy lên lại. Đài nhấp nháy rồi tan sau khoảng 20 giây.
+    - Hiệu ứng chiêu đậm và rực màu hơn hẳn, màu hệ sâu hơn.
+    - Tăng nộ: hồi nộ nhanh gấp đôi, đánh trúng / bị trúng được nhiều nộ hơn,
+      tung chiêu thường xuyên hơn. Máu tăng lên 370 để trận không quá ngắn.
+
   MỚI v2.11:
     - Sửa giật lag: Toàn Phong Hộ Thể, Kết Giới, Hắc Động, Kim Cương Thuẫn
       và dấu Phong Ấn càng chạy lâu càng nặng (tới 60 ms/khung). Nay < 2 ms.

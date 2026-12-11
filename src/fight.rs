@@ -11,8 +11,27 @@ pub const SCARF: [Rgb; 2] = [0xE8322E, 0x2F8BFF];
 const INK: Rgb = 0x121215;
 const RIM: Rgb = 0xF2F2F2;
 const GRAV: f32 = 0.0105;
+/// Khoá của đài khí (không chiến) - tách hẳn khỏi khoá cửa sổ.
+const SKY_KEY: isize = isize::MIN / 2;
+/// Độ đậm hiệu ứng chiêu (nhân độ đục) và độ rực màu.
+const VIV: (f32, f32) = (1.55, 1.4);
+
+/// Đài khí giữa màn hình để hai võ sĩ bay lên đánh nhau.
+#[derive(Clone, Copy)]
+struct Sky {
+    x: f32,
+    y: f32,
+    w: f32,
+    t: i32,
+    life: i32,
+    ph: f32,
+}
+
+fn is_sky(k: Option<isize>) -> bool {
+    k.is_some_and(|k| k <= SKY_KEY)
+}
 /// Máu tối đa (trâu: một hiệp kéo dài khoảng 1,5–2 phút).
-pub const HP: f32 = 340.0;
+pub const HP: f32 = 370.0;
 const RALLY_BUFF: i32 = 360;
 const RALLY_HEAL: f32 = 0.06;
 
@@ -779,6 +798,10 @@ pub struct Duel {
     held: Option<usize>,
     pub cursor: P2,
     plats: Vec<Plat>,
+    /// Cửa sổ thật (từ main.rs) và đài khí tự tạo.
+    wins: Vec<Plat>,
+    sky: Vec<Sky>,
+    sky_cd: i32,
 }
 
 impl Duel {
@@ -815,6 +838,9 @@ impl Duel {
             held: None,
             cursor: (0.0, 0.0),
             plats: Vec::new(),
+            wins: Vec::new(),
+            sky: Vec::new(),
+            sky_cd: 900,
         };
         d.f[1].think = 55;
         d.f[1].style = 1;
@@ -836,6 +862,104 @@ impl Duel {
 
     /// Cập nhật các nóc cửa sổ; võ sĩ đứng / leo trên cửa sổ đi theo khi cửa sổ di chuyển.
     pub fn set_plats(&mut self, new: Vec<Plat>) {
+        self.wins = new;
+        self.sync_plats();
+    }
+
+    fn sky_plats(&self) -> Vec<Plat> {
+        let hu = self.hu;
+        self.sky
+            .iter()
+            .enumerate()
+            .map(|(k, s)| {
+                let y = s.y + (s.t as f32 * 0.035 + s.ph).sin() * hu * 0.08;
+                Plat { key: SKY_KEY - k as isize, l: s.x - s.w * 0.5, r: s.x + s.w * 0.5, top: y, bottom: y + hu * 0.15 }
+            })
+            .collect()
+    }
+
+    fn sync_plats(&mut self) {
+        let mut all = self.wins.clone();
+        all.extend(self.sky_plats());
+        self.apply_plats(all);
+    }
+
+    /// Không chiến: định kỳ dựng đài khí giữa màn hình, hai bên bay lên đánh nhau.
+    fn update_sky(&mut self) {
+        let hu = self.hu;
+        let had = !self.sky.is_empty();
+        for s in self.sky.iter_mut() {
+            s.t += 1;
+            if self.ko_t > 0 && s.life - s.t > 200 {
+                s.life = s.t + 200;
+            }
+        }
+        // Đài sắp tan: nổ bụi khí.
+        let ends: Vec<(f32, f32, f32)> = self.sky.iter().filter(|s| s.t >= s.life).map(|s| (s.x, s.y, s.w)).collect();
+        for (x, y, w) in ends {
+            for q in 0..6 {
+                let dx = (q as f32 / 5.0 - 0.5) * w;
+                self.fx.push(fx(FxK::Shard { vx: dx * 0.01, vy: hu * 0.01, col: 0x7FE8FF }, x + dx, y, 22));
+            }
+        }
+        self.sky.retain(|s| s.t < s.life);
+        if self.sky.is_empty() {
+            if self.sky_cd > 0 {
+                self.sky_cd -= 1;
+            } else if self.ko_t == 0 && !self.paused && self.floor > hu * 6.0 && self.w > hu * 9.0 {
+                let r = [self.rnd(), self.rnd(), self.rnd()];
+                self.sky_cd = 1300 + (r[0] * 900.0) as i32;
+                let top = hu * 2.4;
+                let cy = (self.h * (0.42 + 0.14 * r[1])).clamp(top, self.floor - hu * 3.2);
+                let cx = ((self.f[0].b.x + self.f[1].b.x) * 0.5).clamp(hu * 4.5, (self.w - hu * 4.5).max(hu * 4.5));
+                let life = 1150 + (r[2] * 400.0) as i32;
+                let side = if r[2] < 0.5 { 1.0 } else { -1.0 };
+                self.sky.push(Sky { x: cx, y: cy, w: hu * 3.8, t: 0, life, ph: 0.0 });
+                self.sky.push(Sky { x: cx - side * hu * 3.4, y: cy + hu * 1.35, w: hu * 1.7, t: -10, life: life - 10, ph: 1.7 });
+                self.sky.push(Sky { x: cx + side * hu * 3.4, y: cy - hu * 1.1, w: hu * 1.7, t: -20, life: life - 20, ph: 3.1 });
+                for s in self.sky.clone() {
+                    self.fx.push(fx(FxK::Ring { r: s.w * 0.45, col: 0x7FE8FF }, s.x, s.y, 20));
+                }
+            }
+        }
+        if had || !self.sky.is_empty() {
+            self.sync_plats();
+        }
+    }
+
+    fn draw_sky(&self, cv: &mut Canvas) {
+        let hu = self.hu;
+        for (k, s) in self.sky.iter().enumerate() {
+            if s.t < 0 {
+                continue;
+            }
+            let p = self.sky_plats()[k];
+            let grow = (s.t as f32 / 18.0).min(1.0);
+            let left = s.life - s.t;
+            let mut a = (left as f32 / 30.0).min(1.0);
+            if left < 150 && (s.t / 6) % 2 == 0 {
+                a *= 0.45;
+            }
+            let half = (p.r - p.l) * 0.5 * (1.0 - (1.0 - grow).powi(3));
+            let (cx, y) = (s.x, p.top + hu * 0.03);
+            let col = 0x24D8FF;
+            cv.glow_line(cx - half, y + hu * 0.05, cx + half, y + hu * 0.05, hu * 0.28, col, 0.55 * a);
+            cv.line(cx - half, y + hu * 0.03, cx + half, y + hu * 0.03, (hu * 0.05).max(2.5) + 1.5, RIM, 0.85 * a);
+            cv.line(cx - half, y + hu * 0.03, cx + half, y + hu * 0.03, (hu * 0.05).max(2.5), INK, 0.95 * a);
+            cv.line(cx - half * 0.92, y, cx + half * 0.92, y, (hu * 0.012).max(1.0), col, a);
+            // Ấn khí lơ lửng dưới đài và khí rơi lả tả.
+            for q in 0..5 {
+                let u = q as f32 / 4.0 - 0.5;
+                let ph = self.tick as f32 * 0.05 + q as f32 * 1.3 + s.ph;
+                let dy = hu * (0.12 + 0.18 * ((ph * 0.7).sin() * 0.5 + 0.5));
+                cv.disc(cx + u * half * 1.6, y + dy, (hu * 0.025).max(1.2), col, 0.8 * a * (1.0 - dy / (hu * 0.32)).max(0.0));
+            }
+            cv.ring(cx - half, y + hu * 0.03, hu * 0.07, (hu * 0.015).max(1.0), col, 0.9 * a, true);
+            cv.ring(cx + half, y + hu * 0.03, hu * 0.07, (hu * 0.015).max(1.0), col, 0.9 * a, true);
+        }
+    }
+
+    fn apply_plats(&mut self, new: Vec<Plat>) {
         let hu = self.hu;
         for f in self.f.iter_mut() {
             if let Some(k) = f.plat {
@@ -949,6 +1073,7 @@ impl Duel {
         }
         self.shake *= 0.82;
         self.update_fx();
+        self.update_sky();
         // Luân phiên thứ tự xử lý để không bên nào luôn ra đòn trước.
         let first = (self.tick & 1) as usize;
         for k in 0..2 {
@@ -1042,6 +1167,7 @@ impl Duel {
         let quiet = self.paused || self.ko_t > 0 || ost == St::Held;
         let view = self.view(i);
         let behind = ((self.f[o].hp - self.f[i].hp) / HP).max(0.0);
+        let sky_main = self.plats.iter().find(|p| p.key == SKY_KEY).copied().filter(|_| self.sky.first().is_some_and(|s| s.life - s.t > 180));
         let mut act = Act::None;
         {
             let f = &mut self.f[i];
@@ -1058,7 +1184,7 @@ impl Duel {
                 f.subst_cd -= 1;
             }
             if !quiet {
-                f.en = (f.en + if f.buff > 0 { 0.18 } else { 0.105 } + behind * 0.12).min(100.0);
+                f.en = (f.en + if f.buff > 0 { 0.34 } else { 0.23 } + behind * 0.14).min(100.0);
             }
             if f.shield > 0 {
                 f.shield -= 1;
@@ -1117,10 +1243,16 @@ impl Duel {
                         f.think -= if bound { 0 } else { 1 };
                         if f.think <= 0 {
                             let same = !f.b.ground || (o_g - f.b.y).abs() < 0.6 * hu;
-                            act = if !same && rs[0] < 0.6 {
+                            let up = sky_main.filter(|_| f.b.ground && !is_sky(f.plat) && f.forced.is_none() && f.link.is_none() && rs[3] < 0.7);
+                            act = if let Some(p) = up {
+                                // Bay lên đài khí giữa màn hình.
+                                f.think = 10;
+                                let tx = if is_sky(o_plat) { ox - sgn(ox - f.b.x) * 0.8 * hu } else { f.b.x };
+                                Act::SuperJump(tx.clamp(p.l + 0.3 * hu, p.r - 0.3 * hu), p.top, false)
+                            } else if !same && rs[0] < 0.6 {
                                 f.think = 10;
                                 nav_act(&self.plats, floor, self.w, hu, f, ox, o_g, o_plat, rs)
-                            } else if same && f.b.ground && rs[0] < 0.09 && f.forced.is_none() && f.link.is_none() && !self.plats.is_empty() {
+                            } else if same && f.b.ground && rs[0] < 0.09 && !is_sky(f.plat) && f.forced.is_none() && f.link.is_none() && !self.plats.is_empty() {
                                 f.think = 10;
                                 roam(&self.plats, self.w, hu, f, rs)
                             } else {
@@ -3484,7 +3616,7 @@ impl Duel {
         // Rung cửa sổ mà võ sĩ đang đứng khi trúng đòn nặng.
         if ok && (heavy || self.f[d].ko) {
             let k = if self.f[d].ko { 1.6 } else if lost >= HP * 0.05 { 1.0 } else { 0.6 };
-            for key in [self.f[d].plat, self.f[a].plat].into_iter().flatten() {
+            for key in [self.f[d].plat, self.f[a].plat].into_iter().flatten().filter(|&k| k > SKY_KEY) {
                 if !self.jolts.iter().any(|j| j.0 == key) {
                     self.jolts.push((key, k));
                 }
@@ -3784,7 +3916,7 @@ impl Duel {
         let heavy = heavy || crit;
         {
             let af = &mut self.f[a];
-            af.en = (af.en + 4.0).min(100.0);
+            af.en = (af.en + 8.0).min(100.0);
         }
         if self.dom.as_ref().is_some_and(|x| x.owner == d) {
             self.dom = None;
@@ -3799,7 +3931,7 @@ impl Duel {
         f.hp -= dmg;
         let rally = !f.rally && f.hp > 0.0 && f.hp < HP * 0.25;
         f.flash = if heavy { 1.0 } else if freeze == 0 { 0.5 } else { 0.7 };
-        f.en = (f.en + 3.0).min(100.0);
+        f.en = (f.en + 6.0).min(100.0);
         f.combo = 0;
         f.charge = 0.0;
         f.trail.clear();
@@ -4578,9 +4710,12 @@ impl Duel {
         let hu = self.hu;
         let sh = self.shake;
         cv.shake = if sh > 0.4 { ((self.tick as f32 * 2.7).sin() * sh, (self.tick as f32 * 3.9).cos() * sh * 0.5) } else { (0.0, 0.0) };
+        self.draw_sky(cv);
+        cv.vivid = VIV;
         if let Some(d) = &self.dom {
             self.draw_domain(cv, d);
         }
+        cv.vivid = (1.0, 1.0);
         for e in &self.fx {
             if matches!(e.k, FxK::Dust { .. } | FxK::Speed { .. } | FxK::Enso { .. } | FxK::Ink { land: true, .. }) {
                 draw_fx(cv, &self.lag_fx(e), hu);
@@ -4597,9 +4732,11 @@ impl Duel {
                 cv.glow_disc(tip.0, tip.1, hu * 0.12, mix(SCARF[s.owner], 0xFFFFFF, 0.3), 0.5);
             }
         }
+        cv.vivid = VIV;
         for p in self.proj.iter().filter(|p| p.k == PK::Hole) {
             draw_proj(cv, &self.lag_proj(p), hu);
         }
+        cv.vivid = (1.0, 1.0);
         // Bóng đổ dưới chân: nhỏ và nhạt dần khi bay cao.
         for i in 0..2 {
             let f = &self.f[i];
@@ -4611,8 +4748,10 @@ impl Duel {
             cv.ellipse(f.b.x, g, hu * 0.34 * k, hu * 0.055 * k, 0x000000, 0.28 * k);
         }
         for i in 0..2 {
+            cv.vivid = VIV;
             self.draw_fighter(cv, i);
         }
+        cv.vivid = VIV;
         for p in self.proj.iter().filter(|p| p.k != PK::Hole) {
             draw_proj(cv, &self.lag_proj(p), hu);
         }
@@ -4622,6 +4761,7 @@ impl Duel {
             }
         }
         cv.shake = (0.0, 0.0);
+        cv.vivid = (1.0, 1.0);
         if self.show_hp {
             for i in 0..2 {
                 self.draw_bars(cv, i);
@@ -4766,6 +4906,8 @@ impl Duel {
                 cv.glow_line(p.0, p.1, q.0, q.1, hu * 0.1, col, 0.55 * f.flash);
             }
         }
+        let viv = cv.vivid;
+        cv.vivid = (1.0, 1.0);
         if diving {
             // Độn thổ thành vũng mực trườn trên mặt đất.
             let w = hu * (0.32 + 0.05 * (self.tick as f32 * 0.4).sin());
@@ -4777,6 +4919,7 @@ impl Duel {
         } else {
             draw_body(cv, &bd, hu, SCARF[i], f.flash, 1.0, f.wpn, true, INK);
         }
+        cv.vivid = viv;
         // Bị phong ấn: ấn mực khoanh quanh đầu.
         if f.sealed > 0 && !hidden {
             let (pl, j) = bd.place(hu);
@@ -5672,7 +5815,7 @@ fn decide(f: &mut Fighter, v: &View, r: [f32; 4]) -> Act {
             return Act::Hop;
         }
     }
-    let mut chance = 0.28 + f.en / 100.0 * 0.22;
+    let mut chance = 0.45 + f.en / 100.0 * 0.35;
     if !agg && d > 2.0 {
         chance += 0.12;
     }
@@ -5862,20 +6005,20 @@ fn draw_body(cv: &mut Canvas, b: &Body, h: f32, scarf: Rgb, flash: f32, alpha: f
 /// Màu hệ của chiêu: dùng cho vòng tụ chiêu, quả cầu năng lượng và tia nổ khi trúng.
 fn sk_col(s: Sk) -> Rgb {
     match s {
-        Sk::Fireball | Sk::Dragon | Sk::Meteor => 0xFF7A1A,
-        Sk::Quake | Sk::Fissure | Sk::Pillar | Sk::Grab => 0xD9A55B,
-        Sk::IceSpikes | Sk::Freeze => 0x9FE4FF,
-        Sk::Lightning | Sk::SkyBolt => 0x8FD0FF,
-        Sk::Flash | Sk::Blink | Sk::Iai | Sk::SwordRain | Sk::Arms => 0xEEF3FF,
-        Sk::Tide | Sk::Wave => 0x3FD8E8,
-        Sk::Tornado | Sk::Blades | Sk::Heli | Sk::Dome | Sk::Boomer => 0xD8FFEE,
-        Sk::Hole | Sk::Domain | Sk::Vanish | Sk::Clone | Sk::Chains => 0xA67CFF,
-        Sk::InkDive | Sk::Crows | Sk::Seal => 0xC9D2E0,
-        Sk::Drain => 0x7CFFB2,
-        Sk::Sphere | Sk::Beam | Sk::Blasts | Sk::Shuriken => 0x5FB8FF,
-        Sk::Shield => 0x7FE8FF,
-        Sk::Armor | Sk::Shoulder | Sk::Hand => 0xFFC830,
-        _ => 0xFFB347,
+        Sk::Fireball | Sk::Dragon | Sk::Meteor => 0xFF5200,
+        Sk::Quake | Sk::Fissure | Sk::Pillar | Sk::Grab => 0xE08A1E,
+        Sk::IceSpikes | Sk::Freeze => 0x22C4FF,
+        Sk::Lightning | Sk::SkyBolt => 0x5A8CFF,
+        Sk::Flash | Sk::Blink | Sk::Iai | Sk::SwordRain | Sk::Arms => 0x9CC0FF,
+        Sk::Tide | Sk::Wave => 0x00C2D8,
+        Sk::Tornado | Sk::Blades | Sk::Heli | Sk::Dome | Sk::Boomer => 0x2EE89A,
+        Sk::Hole | Sk::Domain | Sk::Vanish | Sk::Clone | Sk::Chains => 0x8A3DFF,
+        Sk::InkDive | Sk::Crows | Sk::Seal => 0x7A86A0,
+        Sk::Drain => 0x1EF07A,
+        Sk::Sphere | Sk::Beam | Sk::Blasts | Sk::Shuriken => 0x2E7BFF,
+        Sk::Shield => 0x18D8FF,
+        Sk::Armor | Sk::Shoulder | Sk::Hand => 0xFFB000,
+        _ => 0xFF7A1A,
     }
 }
 

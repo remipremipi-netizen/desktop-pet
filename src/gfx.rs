@@ -12,6 +12,16 @@ pub struct Canvas {
     pub dirty: Option<(i32, i32, i32, i32)>,
     /// Dời toàn bộ nét vẽ (rung màn hình khi trúng đòn mạnh).
     pub shake: (f32, f32),
+    /// Đậm hoá hiệu ứng: (nhân độ đục, độ rực màu). (1, 1) = bình thường.
+    pub vivid: (f32, f32),
+}
+
+/// Đẩy màu ra xa màu xám để rực hơn.
+fn saturate(c: Rgb, k: f32) -> Rgb {
+    let (r, g, b) = (ch(c, 16), ch(c, 8), ch(c, 0));
+    let m = (r + g + b) / 3.0;
+    let f = |x: f32| ((m + (x - m) * k).clamp(0.0, 255.0)) as u32;
+    (f(r) << 16) | (f(g) << 8) | f(b)
 }
 
 #[inline]
@@ -27,7 +37,7 @@ pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Canvas {
-        Canvas { w, h, px: vec![0; (w.max(1) * h.max(1)) as usize], dirty: None, shake: (0.0, 0.0) }
+        Canvas { w, h, px: vec![0; (w.max(1) * h.max(1)) as usize], dirty: None, shake: (0.0, 0.0), vivid: (1.0, 1.0) }
     }
 
     /// Xoá vùng đã vẽ lần trước.
@@ -82,6 +92,7 @@ impl Canvas {
 
     /// Duyệt các pixel trong hộp, gọi `f(dx, dy) -> độ phủ`.
     fn fill(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgb, alpha: f32, glow: bool, f: impl Fn(f32, f32) -> f32) {
+        let (c, alpha) = if self.vivid.0 != 1.0 { (saturate(c, self.vivid.1), alpha * if glow { self.vivid.0 * 1.15 } else { self.vivid.0 }) } else { (c, alpha) };
         let (sx, sy) = self.shake;
         let bx0 = (x0 + sx).floor() as i32 - 1;
         let by0 = (y0 + sy).floor() as i32 - 1;
