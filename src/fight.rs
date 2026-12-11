@@ -41,6 +41,11 @@ pub const HURT2: Pose = [-40.0, 20.0, 120.0, 150.0, 110.0, 140.0, 100.0, 85.0, 8
 pub const STEP_A: Pose = [-84.0, -6.0, 150.0, 110.0, 25.0, -25.0, 15.0, 105.0, 105.0, 95.0, 0.0, 0.0];
 pub const STEP_B: Pose = [-84.0, -6.0, 25.0, -25.0, 150.0, 110.0, 105.0, 95.0, 15.0, 105.0, 0.0, 0.0];
 pub const WALL_PLANT: Pose = [-68.0, 0.0, 165.0, 130.0, -25.0, -70.0, -5.0, 25.0, 115.0, 100.0, 0.0, 0.0];
+/// Dáng hổ bò bốn chân, hổ vồ, hạc giang cánh, vai húc.
+pub const TIGER: Pose = [-12.0, -18.0, 100.0, 85.0, 70.0, 95.0, 125.0, 75.0, 75.0, 115.0, 0.0, 0.0];
+pub const POUNCE: Pose = [-6.0, -12.0, 10.0, -20.0, -12.0, -35.0, 160.0, 170.0, 150.0, 165.0, 0.0, 0.0];
+pub const CRANE: Pose = [-88.0, 0.0, -160.0, -150.0, -20.0, -30.0, 90.0, 92.0, 10.0, 100.0, 0.0, 0.0];
+pub const SHOULDER: Pose = [-40.0, 10.0, 120.0, 60.0, 60.0, -60.0, 140.0, 120.0, 50.0, 100.0, 0.0, 0.0];
 pub const CHARGE: Pose = [-92.0, -14.0, 125.0, 105.0, 55.0, 75.0, 122.0, 95.0, 58.0, 85.0, 0.0, 0.0];
 pub const CUP: Pose = [-82.0, 5.0, 150.0, 60.0, 150.0, 50.0, 130.0, 100.0, 50.0, 100.0, 0.0, 0.0];
 pub const THRUST_WIND: Pose = [-85.0, 0.0, 150.0, 160.0, 160.0, 180.0, 120.0, 95.0, 60.0, 100.0, 0.0, 180.0];
@@ -135,9 +140,16 @@ pub enum Sk {
     Grab,
     Shield,
     Armor,
+    InkDive,
+    Crane,
+    Tiger,
+    Crows,
+    Seal,
+    Shoulder,
+    Drain,
 }
 
-pub const SKILLS: [(Sk, &str, f32); 39] = [
+pub const SKILLS: [(Sk, &str, f32); 46] = [
     (Sk::Clone, "Ảnh Phân Thân", 35.0),
     (Sk::Shuriken, "Phi Tiêu Liên Hoàn", 15.0),
     (Sk::Fireball, "Hỏa Long Đạn", 30.0),
@@ -177,6 +189,13 @@ pub const SKILLS: [(Sk, &str, f32); 39] = [
     (Sk::Grab, "Phi Long Quật Địa", 35.0),
     (Sk::Shield, "Kim Cương Thuẫn", 20.0),
     (Sk::Armor, "Kim Cang Thân", 30.0),
+    (Sk::InkDive, "Mặc Ảnh Độn", 30.0),
+    (Sk::Crane, "Hạc Vũ Cước", 30.0),
+    (Sk::Tiger, "Mãnh Hổ Phác", 25.0),
+    (Sk::Crows, "Mặc Nha Quần", 35.0),
+    (Sk::Seal, "Nhất Bút Phong Ấn", 40.0),
+    (Sk::Shoulder, "Thiết Sơn Kháo", 25.0),
+    (Sk::Drain, "Hấp Tinh Chưởng", 35.0),
 ];
 
 /// Hệ số sát thương theo chiêu (đo bằng mô phỏng để mỗi điểm nội lực đáng giá ngang nhau).
@@ -192,6 +211,10 @@ fn sk_mult(s: Sk) -> f32 {
         Sk::Clone => 2.5,
         Sk::Lightning | Sk::Fireball | Sk::Boomer => 3.0,
         Sk::Domain => 6.0,
+        Sk::Crows | Sk::Shoulder => 1.4,
+        Sk::Tiger => 1.6,
+        Sk::InkDive | Sk::Drain | Sk::Seal => 2.5,
+        Sk::Crane => 3.0,
         Sk::SkyBolt => 3.3,
         Sk::Heli => 4.0,
         Sk::Sphere => 3.6,
@@ -201,15 +224,18 @@ fn sk_mult(s: Sk) -> f32 {
     }
 }
 
+/// Số ô thống kê: mỗi chiêu một ô, ô cuối cho đòn thường.
+pub const NSK: usize = SKILLS.len() + 1;
+
 fn sk_idx(s: Sk) -> usize {
-    SKILLS.iter().position(|x| x.0 == s).unwrap_or(39)
+    SKILLS.iter().position(|x| x.0 == s).unwrap_or(NSK - 1)
 }
 
 /// Chiêu đánh được khi đối thủ ở tầng khác (trên cửa sổ / dưới đất).
 fn ranged(s: Sk) -> bool {
     matches!(
         s,
-        Sk::Shuriken | Sk::Fireball | Sk::Dragon | Sk::SwordRain | Sk::IceSpikes | Sk::Hand | Sk::SkyBolt | Sk::Hole | Sk::Blink | Sk::Meteor | Sk::Chains | Sk::Flash | Sk::PowerUp | Sk::Clone | Sk::Blades | Sk::Pillar | Sk::Vanish | Sk::Freeze | Sk::Boomer | Sk::Blasts | Sk::Shield | Sk::Armor
+        Sk::Shuriken | Sk::Fireball | Sk::Dragon | Sk::SwordRain | Sk::IceSpikes | Sk::Hand | Sk::SkyBolt | Sk::Hole | Sk::Blink | Sk::Meteor | Sk::Chains | Sk::Flash | Sk::PowerUp | Sk::Clone | Sk::Blades | Sk::Pillar | Sk::Vanish | Sk::Freeze | Sk::Boomer | Sk::Blasts | Sk::Shield | Sk::Armor | Sk::Crows
     )
 }
 pub const SUBST_NAME: &str = "Thế Mộc Thuật";
@@ -506,6 +532,8 @@ pub struct Fighter {
     link: Option<(Sk, i32)>,
     /// Máu hiển thị trễ (vệt máu vừa mất trên thanh máu).
     hp_lag: f32,
+    /// Bị phong ấn: không tung được chiêu (số khung còn lại).
+    sealed: i32,
     jump_atk: bool,
     pub wins: u32,
     plat: Option<isize>,
@@ -534,6 +562,11 @@ pub struct Fighter {
 }
 
 impl Fighter {
+    /// Đang ẩn thân / độn thổ: không bị đánh trúng.
+    fn under(&self) -> bool {
+        self.st == St::Skill && ((self.sk == Sk::Vanish && self.t >= 10 && self.t < 40) || (self.sk == Sk::InkDive && self.t >= 10 && self.sub == 0))
+    }
+
     fn new(x: f32, y: f32, face: f32) -> Fighter {
         Fighter {
             b: Body::new(x, y, face),
@@ -567,6 +600,7 @@ impl Fighter {
             forced: None,
             link: None,
             hp_lag: HP,
+            sealed: 0,
             jump_atk: false,
             wins: 0,
             plat: None,
@@ -620,6 +654,7 @@ enum PK {
     Pillar,
     Boomer,
     Crack,
+    Crow,
 }
 
 struct Proj {
@@ -734,9 +769,9 @@ pub struct Duel {
     cine_cd: i32,
     /// Thống kê theo chiêu (chỉ số cuối = đòn thường): số lần dùng, sát thương gây ra.
     #[allow(dead_code)]
-    pub st_use: [u32; 40],
+    pub st_use: [u32; NSK],
     #[allow(dead_code)]
-    pub st_dmg: [f32; 40],
+    pub st_dmg: [f32; NSK],
     src: Option<Sk>,
     held: Option<usize>,
     pub cursor: P2,
@@ -771,8 +806,8 @@ impl Duel {
             prevb: [Body::new(0.0, 0.0, 1.0), Body::new(0.0, 0.0, 1.0)],
             cine_cd: 0,
             jolts: Vec::new(),
-            st_use: [0; 40],
-            st_dmg: [0.0; 40],
+            st_use: [0; NSK],
+            st_dmg: [0.0; NSK],
             src: None,
             held: None,
             cursor: (0.0, 0.0),
@@ -951,6 +986,7 @@ impl Duel {
                 f.wpn = None;
                 f.forced = None;
                 f.link = None;
+                f.sealed = 0;
                 f.hurt_melee = 0.0;
                 f.hurt_proj = 0.0;
                 f.recent = [None; 3];
@@ -1010,6 +1046,9 @@ impl Duel {
             f.flash *= 0.6;
             if let Some((s, t)) = f.link {
                 f.link = if t > 1 { Some((s, t - 1)) } else { None };
+            }
+            if f.sealed > 0 {
+                f.sealed -= 1;
             }
             f.hp_lag = if f.hp_lag <= f.hp { f.hp } else { (f.hp_lag - ((f.hp_lag - f.hp) * 0.04).max(0.25)).max(f.hp) };
             if f.subst_cd > 0 {
@@ -1452,7 +1491,13 @@ impl Duel {
                 let chain = self.f[i].st == St::Attack;
                 self.start_move(i, m, chain);
             }
-            Act::Skill(s) => self.start_skill(i, s),
+            Act::Skill(s) => {
+                if self.f[i].sealed > 0 && self.f[i].forced.is_none() {
+                    self.f[i].think = 6;
+                } else {
+                    self.start_skill(i, s);
+                }
+            }
             Act::Run => {
                 self.f[i].nav = None;
                 self.f[i].set(St::Run);
@@ -1732,8 +1777,19 @@ impl Duel {
                     jump(f);
                 }
             }
+            // Nét bút quét sát đất: nhảy qua.
+            Sk::Seal => {
+                if r < 0.5 + alert {
+                    jump(f);
+                }
+            }
+            Sk::Crows => {
+                if r < 0.4 + alert {
+                    guard(f, 50);
+                }
+            }
             // Lao tới: đỡ.
-            Sk::Sphere | Sk::Lightning | Sk::Chains => {
+            Sk::Sphere | Sk::Lightning | Sk::Chains | Sk::Tiger | Sk::Shoulder | Sk::Drain | Sk::Crane => {
                 if r < 0.35 + alert {
                     guard(f, 30);
                 } else if r < 0.5 + alert {
@@ -2946,6 +3002,329 @@ impl Duel {
                     }
                 }
             }
+            Sk::InkDive => {
+                // Độn thổ thành vũng mực, trườn qua đối thủ rồi trồi lên hất tung từ phía sau.
+                if t < 10 {
+                    let f = &mut self.f[i];
+                    f.b.vx *= 0.5;
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.target = sk::KNEEL;
+                    f.k = 0.5;
+                    if t == 9 {
+                        let (x, y, face) = (f.b.x, f.b.y, f.b.face);
+                        self.ink_burst((x, y - hu * 0.1), face, 6, 0.6, SCARF[i]);
+                        react = true;
+                    }
+                } else if self.f[i].sub == 0 {
+                    let w = self.w;
+                    let f = &mut self.f[i];
+                    if t == 10 {
+                        f.aux.0 = sgn(ox - f.b.x);
+                    }
+                    let d0 = f.aux.0;
+                    f.b.face = d0;
+                    f.b.vx = d0 * 0.2 * hu;
+                    f.b.target = sk::KNEEL;
+                    let past = (f.b.x - ox) * d0 > 0.6 * hu;
+                    let edge = f.b.x <= hu * 0.45 || f.b.x >= w - hu * 0.45;
+                    if past || edge || t > 70 || !f.b.ground {
+                        f.sub = t;
+                        f.b.vx = 0.0;
+                        f.b.face = sgn(ox - f.b.x);
+                        let (x, y, face) = (f.b.x, f.b.y, f.b.face);
+                        self.ink_burst((x, y - hu * 0.05), -face, 10, 0.9, SCARF[i]);
+                        self.fx.push(fx(FxK::Ring { r: hu * 0.5, col: 0x30343C }, x, y - hu * 0.1, 12));
+                    } else if t % 5 == 0 {
+                        let (x, y) = (f.b.x, f.b.y);
+                        self.fx.push(fx(FxK::Ink { vx: -d0 * hu * 0.01, vy: -hu * 0.04, r: hu * 0.025, col: INK, land: false }, x, y - hu * 0.02, 200));
+                    }
+                } else {
+                    let f = &mut self.f[i];
+                    let k = t - f.sub;
+                    f.b.target = if k < 4 { sk::UPPER_WIND } else { sk::UPPER };
+                    f.k = 0.7;
+                    let (x, y, face) = (f.b.x, f.b.y, f.b.face);
+                    if k == 4 && (ox - x).abs() < 1.0 * hu && (oy - y).abs() < 0.9 * hu {
+                        self.apply_hit(i, o, face, 9.0, (0.04, -0.2), true, true, (ox, oy - hu * 0.6), true, 8);
+                    }
+                    if k > 22 {
+                        end = true;
+                    }
+                }
+            }
+            Sk::Crane => {
+                // Hạc bay lên, lượn rồi bổ nhào đá tối đa ba lần, mỗi lần trúng lại bật lên.
+                let f = &mut self.f[i];
+                if t == 1 {
+                    f.b.vy = -0.2 * hu;
+                    f.b.ground = false;
+                    f.plat = None;
+                    f.aux = (0.0, 0.0);
+                    f.sub = 0;
+                }
+                if f.aux.1 < 0.5 {
+                    f.b.target = CRANE;
+                    f.k = 0.4;
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.vx *= 0.9;
+                    if t > 8 {
+                        f.b.vy = f.b.vy * 0.88 - GRAV * hu * 0.85;
+                        // Vỗ cánh.
+                        f.b.target[sk::UA_B] = -160.0 + 40.0 * (t as f32 * 0.5).sin();
+                        f.b.target[sk::UA_F] = -20.0 - 40.0 * (t as f32 * 0.5).sin();
+                    }
+                    if t as f32 - f.aux.0 >= 16.0 {
+                        let (x, y) = (f.b.x, f.b.y - hu * 0.4);
+                        let (dx, dy) = (ox - x, oy - hu * 0.5 - y);
+                        let l = (dx * dx + dy * dy).sqrt().max(1.0);
+                        f.b.vx = dx / l * 0.27 * hu;
+                        f.b.vy = dy / l * 0.27 * hu;
+                        f.aux.1 = 1.0;
+                        self.ghost(i, 10);
+                        react = true;
+                    }
+                } else {
+                    f.b.target = FLYKICK;
+                    f.k = 0.7;
+                    let (x, y, face, gr, n) = (f.b.x, f.b.y, f.b.face, f.b.ground, f.sub);
+                    let close = dist2((x + face * hu * 0.25, y - hu * 0.2), (ox, oy - hu * 0.5)) < (0.75 * hu) * (0.75 * hu);
+                    let diving = f.aux.1 < 1.5;
+                    if diving && close && !matches!(ost, St::Down | St::GetUp) {
+                        let last = n >= 2;
+                        self.apply_hit(i, o, face, if last { 7.0 } else { 4.5 }, if last { (0.12, -0.12) } else { (0.03, -0.04) }, last, last, (ox, oy - hu * 0.5), false, if last { 7 } else { 3 });
+                        let f = &mut self.f[i];
+                        f.sub += 1;
+                        f.b.vy = -0.17 * hu;
+                        f.b.vx = -face * 0.05 * hu;
+                        f.aux = (t as f32, 0.0);
+                        if f.sub >= 3 {
+                            f.aux.1 = 2.0;
+                        }
+                    } else if gr || t > 150 {
+                        self.fx.push(fx(FxK::Dust { r: hu * 0.06, vx: face * hu * 0.01 }, x, y, 16));
+                        end = true;
+                    }
+                    if self.f[i].aux.1 > 1.5 {
+                        let f = &mut self.f[i];
+                        f.b.target = sk::FALL;
+                        if f.b.ground {
+                            end = true;
+                        }
+                    }
+                }
+            }
+            Sk::Tiger => {
+                // Bò bốn chân lao tới, vồ cào hai phát.
+                let f = &mut self.f[i];
+                if t < 8 {
+                    f.b.vx *= 0.5;
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.target = TIGER;
+                    f.k = 0.5;
+                } else if f.sub == 0 && f.b.ground && !f.sk_hit && f.aux.1 < 0.5 {
+                    f.b.face = sgn(ox - f.b.x);
+                    let mut p = TIGER;
+                    let ph = (t as f32 * 0.7).sin();
+                    p[sk::UA_F] += 25.0 * ph;
+                    p[sk::UA_B] -= 25.0 * ph;
+                    p[sk::TH_F] -= 20.0 * ph;
+                    p[sk::TH_B] += 20.0 * ph;
+                    f.b.target = p;
+                    f.k = 0.6;
+                    f.b.vx = f.b.face * 0.21 * hu;
+                    let (x, y) = (f.b.x, f.b.y);
+                    if t % 4 == 0 {
+                        self.fx.push(fx(FxK::Dust { r: hu * 0.04, vx: -sgn(ox - x) * hu * 0.01 }, x, y, 12));
+                    }
+                    let f = &mut self.f[i];
+                    if (ox - x).abs() < 1.9 * hu {
+                        f.b.vy = -0.11 * hu;
+                        f.b.vx = f.b.face * 0.24 * hu;
+                        f.b.ground = false;
+                        f.plat = None;
+                        f.aux.1 = 1.0;
+                        self.ghost(i, 10);
+                        react = true;
+                    } else if t > 70 {
+                        end = true;
+                    }
+                } else {
+                    f.b.target = POUNCE;
+                    f.k = 0.7;
+                    let (x, y, face, gr) = (f.b.x, f.b.y, f.b.face, f.b.ground);
+                    let near_o = dist2((x + face * hu * 0.35, y - hu * 0.35), (ox, oy - hu * 0.5)) < (0.65 * hu) * (0.65 * hu);
+                    if !self.f[i].sk_hit && near_o && !matches!(ost, St::Down | St::GetUp) {
+                        self.apply_hit(i, o, face, 4.0, (0.03, 0.0), false, false, (ox, oy - hu * 0.55), false, 3);
+                        let f = &mut self.f[i];
+                        f.sk_hit = true;
+                        f.sub = t;
+                        self.fx.push(fx(FxK::Burst { r: hu * 0.5, rot: r }, ox, oy - hu * 0.55, 8));
+                    }
+                    let f = &self.f[i];
+                    if f.sk_hit && t == f.sub + 6 && (ox - x).abs() < 1.1 * hu {
+                        self.apply_hit(i, o, face, 7.0, (0.1, -0.16), true, true, (ox, oy - hu * 0.5), false, 7);
+                        self.fx.push(fx(FxK::Burst { r: hu * 0.7, rot: r2 }, ox, oy - hu * 0.5, 10));
+                    }
+                    let f = &self.f[i];
+                    if (gr && t > 14 && (!f.sk_hit || t > f.sub + 10)) || t > 90 {
+                        end = true;
+                    }
+                }
+            }
+            Sk::Crows => {
+                // Bầy quạ mực bay vòng lên rồi lao theo đối thủ.
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                f.b.face = sgn(ox - f.b.x);
+                f.b.target = if t < 10 { sk::SIGN } else { PALM };
+                f.k = 0.5;
+                if t == 12 || t == 18 || t == 24 {
+                    let (pl, j) = f.b.place(hu);
+                    let hp = pl.pt(j.hand_f);
+                    let face = f.b.face;
+                    let n = (t - 12) / 6;
+                    let vx = face * (0.05 + 0.03 * n as f32) * hu;
+                    let vy = -(0.1 + 0.03 * r) * hu;
+                    self.proj.push(Proj { k: PK::Crow, x: hp.0, y: hp.1, vx, vy, owner: i, life: 170, size: 0.26 * hu, rot: r * 6.0, ..Proj::z() });
+                    for _ in 0..2 {
+                        self.fx.push(fx(FxK::Ink { vx: (r - 0.5) * hu * 0.04, vy: -hu * 0.03, r: hu * 0.02, col: INK, land: false }, hp.0, hp.1, 200));
+                    }
+                    if t == 12 {
+                        react = true;
+                    }
+                }
+                if t >= 34 {
+                    end = true;
+                }
+            }
+            Sk::Seal => {
+                // Tụ mực ở đầu bút rồi quét một nét dài sát đất: trúng thì bị phong ấn chiêu thức.
+                let f = &mut self.f[i];
+                f.b.vx *= 0.6;
+                if t < 22 {
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.target = sk::SLASH_WIND;
+                    f.k = 0.4;
+                    f.charge = t as f32 / 22.0;
+                    if t == 10 {
+                        react = true;
+                    }
+                } else if t == 22 {
+                    f.charge = 0.0;
+                    f.b.target = sk::SLASH;
+                    f.k = 0.9;
+                    let (x, y, face) = (f.b.x, f.b.y, f.b.face);
+                    let len = 6.0 * hu;
+                    let x0 = x + face * hu * 0.3;
+                    let ang = if face > 0.0 { 0.0 } else { std::f32::consts::PI };
+                    self.fx.push(fx(FxK::Brush { len, ang, w: hu * 0.13, seed: (r * 1e6) as u32 }, x0, y - hu * 0.45, 60));
+                    let inside = (ox - x0) * face >= -0.2 * hu && (ox - x0) * face <= len && (oy - y).abs() < 0.9 * hu;
+                    if inside && self.apply_hit(i, o, face, 8.0, (0.06, -0.04), true, false, (ox, oy - hu * 0.5), true, 6) {
+                        self.f[o].sealed = 300;
+                        let (gx, gy) = (self.f[o].b.x, self.f[o].b.y - hu * 0.9);
+                        self.fx.push(fx(FxK::Ring { r: hu * 0.5, col: 0xC0392B }, gx, gy, 16));
+                    }
+                } else {
+                    f.b.target = sk::SLASH;
+                    f.k = 0.3;
+                    if t >= 44 {
+                        end = true;
+                    }
+                }
+            }
+            Sk::Shoulder => {
+                // Thân cứng như sắt, lao tới húc vai bay người.
+                let f = &mut self.f[i];
+                if t < 8 {
+                    f.b.vx *= 0.5;
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.target = sk::GUARD;
+                    f.k = 0.5;
+                } else if !f.sk_hit && t <= 32 {
+                    f.b.target = SHOULDER;
+                    f.k = 0.6;
+                    f.b.vx = f.b.face * 0.27 * hu;
+                    f.armor = f.armor.max(2);
+                    let (x, y, face) = (f.b.x, f.b.y, f.b.face);
+                    if t == 8 {
+                        react = true;
+                    }
+                    if t % 3 == 0 {
+                        self.ghost(i, 8);
+                    }
+                    if t % 4 == 0 {
+                        self.fx.push(fx(FxK::Dust { r: hu * 0.05, vx: -face * hu * 0.012 }, x, y, 14));
+                    }
+                    if (ox - x).abs() < 0.6 * hu && (oy - y).abs() < 0.7 * hu && !matches!(ost, St::Down | St::GetUp) {
+                        self.apply_hit(i, o, face, 10.0, (0.26, -0.08), true, true, (x + face * hu * 0.3, y - hu * 0.6), false, 9);
+                        let f = &mut self.f[i];
+                        f.sk_hit = true;
+                        f.sub = t;
+                        f.b.vx = -face * 0.05 * hu;
+                        self.shake = self.shake.max(hu * 0.1);
+                    }
+                } else {
+                    f.b.vx *= 0.8;
+                    f.b.target = sk::STAND;
+                    f.k = 0.3;
+                    if t > 32 + 6 || (f.sk_hit && t > f.sub + 14) {
+                        end = true;
+                    }
+                }
+            }
+            Sk::Drain => {
+                // Chưởng hút sinh lực: trúng thì hồi máu và nội lực.
+                let f = &mut self.f[i];
+                let col = 0x7CFFB2;
+                if t < 14 {
+                    f.b.vx *= 0.5;
+                    f.b.face = sgn(ox - f.b.x);
+                    f.b.target = BREATH_WIND;
+                    f.k = 0.4;
+                    f.charge = t as f32 / 14.0;
+                    let (pl, j) = f.b.place(hu);
+                    let hp = pl.pt(j.hand_f);
+                    if t % 2 == 0 {
+                        let a = t as f32 * 0.9;
+                        self.fx.push(fx(FxK::Ember { vx: -a.cos() * hu * 0.01, vy: -a.sin() * hu * 0.01, col }, hp.0 + a.cos() * hu * 0.25, hp.1 + a.sin() * hu * 0.25, 12));
+                    }
+                } else if !f.sk_hit && t < 28 {
+                    f.charge = 0.0;
+                    f.b.target = PALM;
+                    f.k = 0.7;
+                    f.b.vx = f.b.face * 0.16 * hu;
+                    let (x, y, face) = (f.b.x, f.b.y, f.b.face);
+                    if t == 14 {
+                        react = true;
+                    }
+                    if (ox - x).abs() < 0.75 * hu && (oy - y).abs() < 0.7 * hu {
+                        let hp0 = self.f[o].hp;
+                        let ok = self.apply_hit(i, o, face, 6.0, (0.12, -0.05), true, false, (ox, oy - hu * 0.55), false, 6);
+                        let f = &mut self.f[i];
+                        f.sk_hit = true;
+                        f.sub = t;
+                        if ok {
+                            let gain = (hp0 - self.f[o].hp).max(0.0) * 0.7;
+                            let f = &mut self.f[i];
+                            f.hp = (f.hp + gain).min(HP);
+                            f.en = (f.en + 15.0).min(100.0);
+                            let (dx, dy) = (x - ox, (y - hu * 0.5) - (oy - hu * 0.5));
+                            for n in 0..10 {
+                                let k2 = 0.7 + 0.06 * n as f32;
+                                self.fx.push(fx(FxK::Ember { vx: dx / 12.5 * k2, vy: dy / 12.5 * k2 - hu * 0.01 * (n % 3) as f32, col }, ox, oy - hu * 0.5 - hu * 0.05 * (n % 4) as f32, 26));
+                            }
+                            self.fx.push(fx(FxK::Ring { r: hu * 0.7, col }, x, y - hu * 0.5, 16));
+                        }
+                    }
+                } else {
+                    f.b.vx *= 0.7;
+                    f.b.target = PALM;
+                    f.k = 0.3;
+                    if t > 40 {
+                        end = true;
+                    }
+                }
+            }
             Sk::Shield => {
                 let f = &mut self.f[i];
                 f.b.vx *= 0.6;
@@ -3069,7 +3448,7 @@ impl Duel {
         }
         let lost = hp0 - self.f[d].hp;
         if lost > 0.0 {
-            self.st_dmg[src.map_or(39, sk_idx)] += lost;
+            self.st_dmg[src.map_or(NSK - 1, sk_idx)] += lost;
         }
         // Rung cửa sổ mà võ sĩ đang đứng khi trúng đòn nặng.
         if ok && (heavy || self.f[d].ko) {
@@ -3151,13 +3530,13 @@ impl Duel {
         let opts: &[Sk] = if g.frozen > 0 || matches!(src, Some(Sk::Freeze | Sk::Chains)) {
             &[Sk::Iai, Sk::Meteor, Sk::Lightning, Sk::Sphere, Sk::Beam, Sk::Flash]
         } else if g.st == St::Air || launch {
-            &[Sk::Dragon, Sk::SkyBolt, Sk::Blasts, Sk::Heli, Sk::Meteor, Sk::Shuriken]
+            &[Sk::Dragon, Sk::SkyBolt, Sk::Blasts, Sk::Heli, Sk::Meteor, Sk::Shuriken, Sk::Crane, Sk::Crows]
         } else if matches!(g.st, St::Down | St::GetUp) {
             &[Sk::Meteor, Sk::Fissure, Sk::SwordRain, Sk::Hand, Sk::IceSpikes]
         } else if heavy {
-            &[Sk::Beam, Sk::Iai, Sk::Fireball, Sk::Wave, Sk::Lightning, Sk::Sphere, Sk::Tide, Sk::Freeze, Sk::Chains]
+            &[Sk::Beam, Sk::Iai, Sk::Fireball, Sk::Wave, Sk::Lightning, Sk::Sphere, Sk::Tide, Sk::Freeze, Sk::Chains, Sk::Seal, Sk::Tiger, Sk::InkDive]
         } else {
-            &[Sk::Barrage, Sk::Grab, Sk::Quake, Sk::Flash, Sk::Heli, Sk::Blades]
+            &[Sk::Barrage, Sk::Grab, Sk::Quake, Sk::Flash, Sk::Heli, Sk::Blades, Sk::Shoulder, Sk::Drain]
         };
         let ok: Vec<Sk> = opts.iter().copied().filter(|&s| Some(s) != src && f.en >= cost(s) && f.recent[0] != Some(s)).collect();
         if ok.is_empty() {
@@ -3180,7 +3559,7 @@ impl Duel {
             if matches!(df.st, St::Down | St::GetUp | St::Held) || df.ko || self.ko_t > 0 {
                 return false;
             }
-            if df.st == St::Skill && df.sk == Sk::Vanish && df.t >= 10 && df.t < 40 {
+            if df.under() {
                 return false;
             }
         }
@@ -3794,6 +4173,32 @@ impl Duel {
                         }
                     }
                 }
+                PK::Crow => {
+                    p.rot += 0.45;
+                    if p.t > 14 {
+                        let (tx, ty) = (foes[o].0, foes[o].1 - hu * 0.5);
+                        let (dx, dy) = (tx - p.x, ty - p.y);
+                        let l = (dx * dx + dy * dy).sqrt().max(1.0);
+                        let sp = 0.15 * hu;
+                        p.vx += (dx / l * sp - p.vx) * 0.07;
+                        p.vy += (dy / l * sp - p.vy) * 0.07;
+                    } else {
+                        p.vy += 0.006 * hu;
+                        p.vx *= 0.97;
+                    }
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    if near(&segs[o], (p.x, p.y)) < p.size * 0.45 {
+                        hits.push((p.owner, sgn(p.vx), 4.0, (0.04, -0.03), false, false, (p.x, p.y), false, 2, p.sk));
+                        p.life = 0;
+                        for n in 0..4 {
+                            let a = n as f32 * 1.57 + p.rot;
+                            fxs.push(fx(FxK::Ink { vx: a.cos() * hu * 0.04, vy: a.sin() * hu * 0.04 - hu * 0.03, r: hu * 0.02, col: INK, land: false }, p.x, p.y, 200));
+                        }
+                    } else if p.life == 1 {
+                        fxs.push(fx(FxK::Smoke { r: hu * 0.12 }, p.x, p.y, 16));
+                    }
+                }
                 PK::Boomer => {
                     p.rot += 0.7;
                     let dir = p.gy;
@@ -4081,6 +4486,7 @@ impl Duel {
 
     pub fn force_skill(&mut self, i: usize, s: Sk) {
         let f = &mut self.f[i];
+        f.sealed = 0;
         f.forced = Some(s);
         f.en = f.en.max(SKILLS.iter().find(|x| x.0 == s).map(|x| x.2).unwrap_or(0.0));
         f.think = 0;
@@ -4117,7 +4523,7 @@ impl Duel {
         // Bóng đổ dưới chân: nhỏ và nhạt dần khi bay cao.
         for i in 0..2 {
             let f = &self.f[i];
-            if f.st == St::Skill && f.sk == Sk::Vanish && f.t >= 10 && f.t < 40 {
+            if f.under() {
                 continue;
             }
             let g = self.gnd(i);
@@ -4206,7 +4612,8 @@ impl Duel {
             }
         }
         let skill = |k: Sk| f.st == St::Skill && f.sk == k;
-        let hidden = skill(Sk::Vanish) && f.t >= 10 && f.t < 40;
+        let hidden = f.under();
+        let diving = skill(Sk::InkDive) && hidden;
         if skill(Sk::Dome) && f.t < 44 {
             let (cx, cy) = (bd.x, bd.y - hu * 0.45);
             let g = (f.t as f32 / 5.0).min(1.0);
@@ -4241,10 +4648,26 @@ impl Duel {
                 cv.glow_line(p.0, p.1, q.0, q.1, hu * 0.1, col, 0.55 * f.flash);
             }
         }
-        if hidden {
+        if diving {
+            // Độn thổ thành vũng mực trườn trên mặt đất.
+            let w = hu * (0.32 + 0.05 * (self.tick as f32 * 0.4).sin());
+            cv.ellipse(bd.x, bd.y, w + hu * 0.03, hu * 0.08, RIM, 0.7);
+            cv.ellipse(bd.x, bd.y, w, hu * 0.06, INK, 0.95);
+            cv.ellipse(bd.x - bd.face * hu * 0.12, bd.y - hu * 0.01, hu * 0.08, hu * 0.03, SCARF[i], 0.9);
+        } else if hidden {
             draw_body(cv, &bd, hu, SCARF[i], 0.0, 0.07, None, false, 0x9AA4B0);
         } else {
             draw_body(cv, &bd, hu, SCARF[i], f.flash, 1.0, f.wpn, true, INK);
+        }
+        // Bị phong ấn: ấn mực khoanh quanh đầu.
+        if f.sealed > 0 && !hidden {
+            let (pl, j) = bd.place(hu);
+            let p = pl.pt(j.head);
+            let al = (f.sealed as f32 / 20.0).min(1.0);
+            let a0 = self.tick as f32 * 0.08;
+            cv.arc(p.0, p.1, hu * 0.2, (hu * 0.02).max(1.2), a0, a0 + 5.2, INK, 0.85 * al, false);
+            cv.line(p.0 - hu * 0.1, p.1 - hu * 0.1, p.0 + hu * 0.1, p.1 + hu * 0.1, (hu * 0.012).max(1.0), 0xC0392B, 0.9 * al);
+            cv.line(p.0 + hu * 0.1, p.1 - hu * 0.1, p.0 - hu * 0.1, p.1 + hu * 0.1, (hu * 0.012).max(1.0), 0xC0392B, 0.9 * al);
         }
         // Đang nối combo: nắm tay rực màu khăn.
         if f.link.is_some() && !hidden {
@@ -4452,7 +4875,7 @@ impl Duel {
     fn draw_bars(&self, cv: &mut Canvas, i: usize) {
         let hu = self.hu;
         let f = &self.f[i];
-        if f.st == St::Skill && f.sk == Sk::Vanish && f.t >= 10 && f.t < 40 {
+        if f.under() {
             return;
         }
         let (_, y0, _, _) = f.b.bbox(hu);
@@ -4928,6 +5351,49 @@ fn skill_score(s: Sk, f: &Fighter, v: &View) -> f32 {
             }
         }
         Sk::Pillar => 1.0 + if v.zoner { 1.0 } else { 0.0 } + if !v.same { 0.5 } else { 0.0 },
+        Sk::InkDive => {
+            if v.same && d > 1.2 && d < 5.0 && !v.o_air {
+                1.2 + if v.o_shield || v.o_turtle || v.o_st == St::Guard { 1.5 } else { 0.0 }
+            } else {
+                0.0
+            }
+        }
+        Sk::Crane => {
+            if v.same && d > 1.0 && d < 4.5 {
+                1.2
+            } else {
+                0.0
+            }
+        }
+        Sk::Tiger => {
+            if v.same && d > 1.3 && d < 5.0 && !v.o_air {
+                1.3
+            } else {
+                0.0
+            }
+        }
+        Sk::Crows => 1.0 + if !v.same { 0.9 } else { 0.0 } + if d > 2.5 { 0.4 } else { 0.0 },
+        Sk::Seal => {
+            if v.same && d < 5.5 && !v.o_air {
+                1.1 + if v.o_st == St::Skill { 0.8 } else { 0.0 }
+            } else {
+                0.0
+            }
+        }
+        Sk::Shoulder => {
+            if v.same && d > 0.8 && d < 3.5 && !v.o_air {
+                1.1 + if v.o_st == St::Guard || v.o_turtle { 1.5 } else { 0.0 }
+            } else {
+                0.0
+            }
+        }
+        Sk::Drain => {
+            if v.same && d < 2.2 && !v.o_air {
+                0.9 + if f.hp < v.o_hp { 1.0 } else { 0.0 }
+            } else {
+                0.0
+            }
+        }
     };
     // Đối thủ bị đóng băng / đang hở: dồn chiêu mạnh.
     if v.o_frozen || v.o_vuln {
@@ -4954,8 +5420,8 @@ fn skill_score(s: Sk, f: &Fighter, v: &View) -> f32 {
         sc = 0.0;
     }
     // Tính cách: Hỏa Phong thích áp sát, Lam Vũ thích khống chế từ xa.
-    let close = matches!(s, Sk::Barrage | Sk::Sphere | Sk::Lightning | Sk::Grab | Sk::Iai | Sk::Heli | Sk::Flash | Sk::Quake | Sk::Meteor | Sk::Blink);
-    let far = matches!(s, Sk::Shuriken | Sk::Blasts | Sk::Blades | Sk::Wave | Sk::Fireball | Sk::Beam | Sk::Freeze | Sk::Boomer | Sk::Shield | Sk::Pillar | Sk::Counter);
+    let close = matches!(s, Sk::Barrage | Sk::Sphere | Sk::Lightning | Sk::Grab | Sk::Iai | Sk::Heli | Sk::Flash | Sk::Quake | Sk::Meteor | Sk::Blink | Sk::Tiger | Sk::Shoulder | Sk::Drain | Sk::InkDive | Sk::Crane);
+    let far = matches!(s, Sk::Shuriken | Sk::Blasts | Sk::Blades | Sk::Wave | Sk::Fireball | Sk::Beam | Sk::Freeze | Sk::Boomer | Sk::Shield | Sk::Pillar | Sk::Counter | Sk::Crows | Sk::Seal);
     if f.style == 0 && close || f.style == 1 && far {
         sc *= 1.4;
     }
@@ -5472,6 +5938,33 @@ fn draw_proj(cv: &mut Canvas, p: &Proj, hu: f32) {
             cv.line(x0 + wd * 0.5, y0 + ht * 0.25, x0 + wd * 0.9, y0 + ht * 0.4, ow, 0x4A4238, 0.9);
             cv.line(x1 - wd * 0.4, y0 + ht * 0.55, x1 - wd * 0.9, y0 + ht * 0.75, ow, 0x4A4238, 0.9);
         }
+        PK::Crow => {
+            // Quạ mực: thân, đầu, mỏ và hai cánh vỗ.
+            let s = p.size;
+            let h = p.vy.atan2(p.vx);
+            let (c, sn) = (h.cos(), h.sin());
+            let flap = p.rot.sin() * 0.7;
+            let ow = (hu * 0.012).max(1.0);
+            let body = (p.x, p.y);
+            let head = (p.x + c * s * 0.22, p.y + sn * s * 0.22);
+            for side in [1.0f32, -1.0] {
+                let a = h + side * (std::f32::consts::FRAC_PI_2 + 0.5 + flap);
+                let mid = (p.x + a.cos() * s * 0.28, p.y + a.sin() * s * 0.28);
+                let a2 = a - side * 0.6;
+                let tip = (mid.0 + a2.cos() * s * 0.25, mid.1 + a2.sin() * s * 0.25);
+                cv.line(body.0, body.1, mid.0, mid.1, s * 0.07 + ow, RIM, 0.7);
+                cv.line(mid.0, mid.1, tip.0, tip.1, s * 0.04 + ow, RIM, 0.7);
+                cv.line(body.0, body.1, mid.0, mid.1, s * 0.07, INK, 1.0);
+                cv.line(mid.0, mid.1, tip.0, tip.1, s * 0.04, INK, 1.0);
+            }
+            let tail = (p.x - c * s * 0.3, p.y - sn * s * 0.3);
+            cv.line(body.0, body.1, tail.0, tail.1, s * 0.06, INK, 1.0);
+            cv.disc(body.0, body.1, s * 0.13 + ow, RIM, 0.7);
+            cv.disc(body.0, body.1, s * 0.13, INK, 1.0);
+            cv.disc(head.0, head.1, s * 0.09, INK, 1.0);
+            cv.line(head.0, head.1, head.0 + c * s * 0.14, head.1 + sn * s * 0.14, s * 0.025, 0x3A3A40, 1.0);
+            cv.disc(head.0 + c * s * 0.03, head.1 + sn * s * 0.03 - s * 0.03, (s * 0.025).max(0.8), SCARF[p.owner], 1.0);
+        }
         PK::Boomer => {
             let s = p.size * 0.5;
             let ow = (hu * 0.014).max(1.0);
@@ -5637,7 +6130,7 @@ fn draw_fx(cv: &mut Canvas, e: &Fx, hu: f32) {
         FxK::Brush { len, ang, w, seed } => {
             // Nét bút lông: vẽ nhanh trong 6 khung, các sợi lông tạo vệt xơ, mờ dần.
             let grow = (e.t as f32 / 6.0).min(1.0);
-            let al = if k < 0.6 { 1.0 } else { (1.0 - k) / 0.4 };
+            let al = if k < 0.6 { 1.0 } else { ((1.0 - k) / 0.4).max(0.0) };
             let (c, s) = (ang.cos(), ang.sin());
             let (nx, ny) = (-s, c);
             let segs = 28;
@@ -5646,17 +6139,17 @@ fn draw_fx(cv: &mut Canvas, e: &Fx, hu: f32) {
                 let t0 = q as f32 / segs as f32;
                 let t1 = (q + 1) as f32 / segs as f32;
                 let tm = (t0 + t1) * 0.5;
-                let thick = w * (std::f32::consts::PI * tm).sin().powf(0.6) * (1.0 - tm * 0.35);
+                let thick = w * (std::f32::consts::PI * tm).sin().powf(0.6) * (1.0 - tm * 0.35) * al;
                 ((e.x + c * len * t0, e.y + s * len * t0), (e.x + c * len * t1, e.y + s * len * t1), tm, thick)
             };
             for q in 0..upto {
                 let (p0, p1, _, thick) = geo(q);
-                cv.line(p0.0, p0.1, p1.0, p1.1, thick + ow, RIM, 0.5 * al);
+                cv.line(p0.0, p0.1, p1.0, p1.1, thick + ow, RIM, 0.5);
             }
             for q in 0..upto {
                 let (p0, p1, tm, thick) = geo(q);
                 if tm < 0.72 {
-                    cv.line(p0.0, p0.1, p1.0, p1.1, thick, INK, al);
+                    cv.line(p0.0, p0.1, p1.0, p1.1, thick, INK, 1.0);
                 } else {
                     // Đuôi nét khô: tách thành vài sợi lông.
                     for b in 0..4u32 {
@@ -5665,7 +6158,7 @@ fn draw_fx(cv: &mut Canvas, e: &Fx, hu: f32) {
                             continue;
                         }
                         let off = (b as f32 - 1.5) / 1.5 * thick * 0.75;
-                        cv.line(p0.0 + nx * off, p0.1 + ny * off, p1.0 + nx * off, p1.1 + ny * off, thick * 0.28, INK, al);
+                        cv.line(p0.0 + nx * off, p0.1 + ny * off, p1.0 + nx * off, p1.1 + ny * off, thick * 0.28, INK, 1.0);
                     }
                 }
             }

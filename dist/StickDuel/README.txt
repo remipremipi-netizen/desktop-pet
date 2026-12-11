@@ -1,4 +1,4 @@
-STICK DUEL v2.9 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
+STICK DUEL v2.10 - HAI VÕ SĨ NGƯỜI QUE ĐÁNH NHAU TRÊN MÀN HÌNH
 =============================================================
 
 Không cần quyền admin. Có 2 cách dùng:
@@ -33,6 +33,14 @@ Kỹ năng (mỗi lần tung chiêu chọn NGẪU NHIÊN, ai cũng dùng đượ
   Toàn Phong Cước (đá xoay bay lên) - Băng Phong Ấn (đóng băng đối thủ, đánh vào thì vỡ băng)
   Hồi Phong Nhận (phi đao bay đi rồi quay về) - Liên Hoàn Khí Đạn (bắn khí đạn liên tục)
   Địa Liệt Trảm (vết nứt chạy trên đất rồi nổ) - Phi Long Quật Địa (tóm, nhảy lên, quật xuống)
+  MỚI v2.10:
+  Mặc Ảnh Độn (tan thành vũng mực trườn qua đối thủ, trồi lên hất tung từ sau lưng)
+  Hạc Vũ Cước (bay lên vỗ cánh, bổ nhào đá tối đa 3 lần)
+  Mãnh Hổ Phác (bò bốn chân lao tới, vồ cào hai phát)
+  Mặc Nha Quần (bầy quạ mực bay vòng rồi lao theo đối thủ)
+  Nhất Bút Phong Ấn (quét nét bút dài sát đất; trúng thì bị phong ấn, không tung chiêu được ~5 giây)
+  Thiết Sơn Kháo (thân cứng như sắt, lao tới húc vai bay người)
+  Hấp Tinh Chưởng (chưởng hút sinh lực: trúng thì hồi máu và nội lực)
   Kim Cương Thuẫn (khiên lục giác trước mặt, chặn đòn và chiêu bay tới khi vỡ)
   Kim Cang Thân (giáp vàng: trúng đòn không khựng, giảm 60% sát thương)
   Thế Mộc Thuật: tự động thế thân bằng khúc gỗ khi sắp trúng đòn.
