@@ -469,6 +469,13 @@ impl App {
     /// Đọc lại danh sách từ nếu file đã đổi (tạo file mẫu nếu chưa có).
     fn load_words(&mut self, force: bool) {
         let path = Self::words_path();
+        // Có danh sách mặc định mới: cất file cũ (giữ lại nếu người dùng đã sửa) rồi tạo file mới.
+        if sys::get_setting("WordsVer", 0) < english::DEFAULT_VERSION {
+            if path.exists() {
+                let _ = std::fs::rename(&path, sys::data_dir().join("tu-vung-cu.txt"));
+            }
+            sys::set_setting("WordsVer", english::DEFAULT_VERSION);
+        }
         if !path.exists() {
             let mut data = vec![0xEF, 0xBB, 0xBF];
             data.extend_from_slice(english::DEFAULT_FILE.replace('\n', "\r\n").as_bytes());

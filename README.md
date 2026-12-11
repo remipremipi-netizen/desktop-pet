@@ -29,7 +29,8 @@ Những con pixel màu cam sống trên màn hình Windows. Viết bằng Rust +
   - *Đố vui*: con vật hỏi nghĩa của từ, bạn chọn 1 trong 4 đáp án ngay trong menu; đúng thì nó thả tim, sai thì nó nói lại đáp án
   - *Tự dạy / ôn từ* mỗi 10/20/30/60 phút (mặc định 30): xen kẽ một từ mới và một câu ôn bài (hỏi trước, 10 giây sau tự nói đáp án); tạm nghỉ khi đang chạy phiên làm việc Pomodoro
   - Nhớ tiến độ: trả lời đúng 3 lần liên tiếp là thuộc; từ hay sai được hỏi lại nhiều hơn
-  - Danh sách ~110 từ có sẵn, tự thêm/sửa trong `%LOCALAPPDATA%\DesktopPet\tu-vung.txt` (Học tiếng Anh > Sửa danh sách từ). Mỗi dòng `goal | mục tiêu | My goal is to learn 5 words a day.`
+  - Có sẵn **3000 từ thông dụng nhất** (gần 3.500 mục kể cả cụm từ), mỗi từ có nghĩa, phiên âm, loại từ và một câu ví dụ. Tự thêm/sửa trong `%LOCALAPPDATA%\DesktopPet\tu-vung.txt` (Học tiếng Anh > Sửa danh sách từ). Mỗi dòng `goal | mục tiêu | My goal is to learn 5 words a day. | /goul/ (n.)` (câu ví dụ và phiên âm không bắt buộc)
+  - Khi app có danh sách mặc định mới, file cũ được cất thành `tu-vung-cu.txt`
 - **Đổi màu**: 7 màu (cam, xanh dương, xanh lá, hồng, tím, vàng, xám), cho tất cả hoặc mỗi con một màu; đổi riêng từng con bằng chuột phải
 - Icon khay hệ thống, khởi động cùng Windows (HKCU), tự ẩn khi có game/video toàn màn hình
 
@@ -66,6 +67,7 @@ App được cài vào `%LOCALAPPDATA%\Programs\DesktopPet`, kèm shortcut trong
 - `src/ball.rs` — quả bóng (cửa sổ layered, vật lý nảy, kéo/ném)
 - `src/schedule.rs` — đọc file lịch nhắc (có unit test)
 - `src/english.rs` — học tiếng Anh: danh sách từ, tiến độ, câu đố (có unit test)
+- `src/tu-vung.txt` — danh sách 3000 từ mặc định (nhúng vào exe)
 - `src/net.rs` — kiểm tra có Internet (Network List Manager)
 - `src/sys.rs` — màn hình, cửa sổ, CPU/RAM, registry HKCU
 - `src/audio.rs` — đo âm lượng loa để nhảy theo nhạc

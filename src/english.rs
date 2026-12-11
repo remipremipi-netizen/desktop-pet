@@ -1,7 +1,7 @@
 // Học tiếng Anh cùng con vật: thẻ từ mới, đố vui chọn đáp án, nhớ từ đã thuộc.
 //
 // Danh sách từ: file chữ %LOCALAPPDATA%\DesktopPet\tu-vung.txt (người dùng sửa được)
-//   goal | mục tiêu | My goal is to learn 5 words a day.
+//   goal | mục tiêu | My goal is to learn 5 words a day. | /goul/ (n.)
 // Tiến độ: %LOCALAPPDATA%\DesktopPet\tien-do-tieng-anh.txt (mỗi dòng: từ<TAB>mức).
 
 use std::collections::HashMap;
@@ -9,136 +9,36 @@ use std::collections::HashMap;
 /// Trả lời đúng liên tiếp bao nhiêu lần thì coi là đã thuộc.
 pub const LEARNED_STREAK: u8 = 3;
 
-pub const DEFAULT_FILE: &str = "\
-# DANH SÁCH TỪ VỰNG CỦA DESKTOP PET
-# Mỗi dòng một từ:   từ tiếng Anh | nghĩa tiếng Việt | câu ví dụ (không bắt buộc)
-# Dòng bắt đầu bằng # là ghi chú. Thêm/xoá từ tuỳ ý, sửa xong bấm Lưu (Ctrl+S).
-# Con vật dạy lần lượt từ trên xuống; trong phần đố vui, từ nào bạn hay sai sẽ được hỏi lại nhiều hơn.
+/// Danh sách mặc định: 3000 từ thông dụng, mỗi từ kèm một câu ví dụ.
+pub const DEFAULT_FILE: &str = include_str!("tu-vung.txt");
 
-# --- Công việc ---
-goal | mục tiêu | My goal is to learn 5 words a day.
-deadline | hạn chót | The deadline is Friday.
-schedule | lịch trình | Let me check my schedule.
-meeting | cuộc họp | The meeting starts at 9.
-colleague | đồng nghiệp | She is my colleague.
-task | nhiệm vụ, việc cần làm | I have three tasks today.
-report | báo cáo | Please send me the report.
-manager | người quản lý | My manager is very kind.
-salary | tiền lương | He got a higher salary.
-office | văn phòng | I work in an office.
-busy | bận rộn | I'm busy right now.
-finish | hoàn thành | I will finish it today.
-focus | tập trung | Focus on one task at a time.
-improve | cải thiện | I want to improve my English.
-decide | quyết định | I can't decide.
-explain | giải thích | Can you explain it again?
-prepare | chuẩn bị | I need to prepare for the test.
-suggest | gợi ý, đề xuất | I suggest we take a break.
-agree | đồng ý | I agree with you.
-support | hỗ trợ | Thanks for your support.
-achieve | đạt được | You can achieve your goal.
-experience | kinh nghiệm | He has a lot of experience.
-opportunity | cơ hội | Don't miss this opportunity.
-skill | kỹ năng | Listening is an important skill.
-solve | giải quyết | We solved the problem together.
-problem | vấn đề | No problem!
-plan | kế hoạch | What's the plan for today?
-result | kết quả | The result is great.
-effort | nỗ lực | Thanks for your effort.
-progress | sự tiến bộ | You made great progress!
-
-# --- Cuộc sống hằng ngày ---
-weather | thời tiết | The weather is nice today.
-weekend | cuối tuần | Any plans for the weekend?
-breakfast | bữa sáng | I had bread for breakfast.
-lunch | bữa trưa | Let's have lunch together.
-dinner | bữa tối | Dinner is ready!
-kitchen | nhà bếp | Mom is in the kitchen.
-neighbor | hàng xóm | My neighbor has a cat.
-grocery | tạp hoá, đồ thực phẩm | I need to buy groceries.
-umbrella | cái ô | Take an umbrella, it's raining.
-borrow | mượn | Can I borrow your pen?
-lend | cho mượn | Can you lend me some money?
-remember | nhớ | Remember to drink water.
-forget | quên | Don't forget your keys.
-arrive | đến nơi | What time did you arrive?
-leave | rời đi | I leave home at 7.
-wait | chờ đợi | Please wait a minute.
-hurry | vội vàng | Hurry up, we're late!
-early | sớm | I wake up early.
-late | muộn | Sorry, I'm late.
-enough | đủ | That's enough for today.
-probably | có lẽ | It will probably rain.
-usually | thường thường | I usually walk to work.
-sometimes | thỉnh thoảng | Sometimes I cook at home.
-always | luôn luôn | She always smiles.
-never | không bao giờ | Never give up!
-quiet | yên tĩnh | The library is quiet.
-noisy | ồn ào | The street is noisy.
-cheap | rẻ | This shirt is cheap.
-expensive | đắt | That phone is expensive.
-comfortable | thoải mái, dễ chịu | This chair is comfortable.
-
-# --- Sức khoẻ và cảm xúc ---
-healthy | khoẻ mạnh | Walking keeps you healthy.
-tired | mệt | I'm tired but happy.
-sleepy | buồn ngủ | I feel sleepy after lunch.
-hungry | đói | I'm hungry!
-thirsty | khát nước | I'm thirsty, let's get some water.
-headache | đau đầu | I have a headache.
-relax | thư giãn | Relax for five minutes.
-exercise | tập thể dục | I exercise every morning.
-habit | thói quen | Reading is a good habit.
-patient | kiên nhẫn | Be patient with yourself.
-happy | vui vẻ | I'm happy to see you.
-excited | hào hứng | I'm excited for tomorrow.
-worried | lo lắng | Don't be worried.
-nervous | hồi hộp | I'm nervous before the exam.
-proud | tự hào | I'm proud of you.
-grateful | biết ơn | I'm grateful for today.
-confident | tự tin | Be confident when you speak!
-lonely | cô đơn | I feel lonely sometimes.
-angry | tức giận | Why are you angry?
-surprised | ngạc nhiên | I was surprised by the news.
-
-# --- Học tập ---
-practice | luyện tập | Practice makes perfect.
-mistake | lỗi sai | Everyone makes mistakes.
-review | ôn lại | Review the words this week.
-understand | hiểu | I don't understand this word.
-answer | câu trả lời | Do you know the answer?
-question | câu hỏi | Can I ask a question?
-example | ví dụ | Can you give me an example?
-meaning | ý nghĩa | What's the meaning of this word?
-pronounce | phát âm | How do you pronounce it?
-spell | đánh vần | How do you spell your name?
-useful | hữu ích | This app is useful.
-difficult | khó | English is not so difficult.
-easy | dễ | This lesson is easy.
-knowledge | kiến thức | Books give us knowledge.
-curious | tò mò | Cats are curious animals.
-explore | khám phá | Let's explore new ideas.
-journey | hành trình | Life is a journey.
-dream | giấc mơ, ước mơ | Follow your dream.
-believe | tin tưởng | I believe in you.
-enjoy | tận hưởng, thích | Enjoy your weekend!
-";
+/// Tăng số này khi đổi danh sách mặc định, để app thay file cũ của người dùng.
+pub const DEFAULT_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     pub en: String,
     pub vi: String,
     pub ex: String,
+    /// Phiên âm, loại từ... (hiện cạnh từ trên thẻ), có thể rỗng.
+    pub extra: String,
 }
 
 impl Word {
-    /// Thẻ từ: "goal = mục tiêu\nMy goal is ...".
+    /// Thẻ từ: "goal /goul/ (n.) = mục tiêu\nMy goal is ...".
     pub fn card(&self) -> String {
-        if self.ex.is_empty() {
-            format!("{} = {}", self.en, self.vi)
-        } else {
-            format!("{} = {}\n{}", self.en, self.vi, self.ex)
+        let mut s = self.en.clone();
+        if !self.extra.is_empty() {
+            s += " ";
+            s += &self.extra;
         }
+        s += " = ";
+        s += &self.vi;
+        if !self.ex.is_empty() {
+            s += "\n";
+            s += &self.ex;
+        }
+        s
     }
 }
 
@@ -151,7 +51,7 @@ pub fn parse(src: &str) -> Vec<Word> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let mut it = line.splitn(3, '|').map(str::trim);
+        let mut it = line.splitn(4, '|').map(str::trim);
         let (Some(en), Some(vi)) = (it.next(), it.next()) else {
             continue;
         };
@@ -166,6 +66,7 @@ pub fn parse(src: &str) -> Vec<Word> {
             en: en.to_string(),
             vi: vi.to_string(),
             ex: it.next().unwrap_or("").to_string(),
+            extra: it.next().unwrap_or("").to_string(),
         });
     }
     out
@@ -352,21 +253,32 @@ mod tests {
     #[test]
     fn default_file_parses() {
         let w = parse(DEFAULT_FILE);
-        assert!(w.len() >= 100, "{}", w.len());
-        assert_eq!(w[0].en, "goal");
-        assert_eq!(w[0].vi, "mục tiêu");
-        assert!(w.iter().all(|x| !x.en.is_empty() && !x.vi.is_empty()));
+        assert!(w.len() >= 3000, "{}", w.len());
+        assert_eq!(w[0].en, "abandon");
+        assert_eq!(w[0].vi, "bỏ, từ bỏ");
+        assert_eq!(w[0].extra, "/ə'bændən/ (v.)");
+        // Từ nào cũng có nghĩa và câu ví dụ.
+        assert!(w
+            .iter()
+            .all(|x| !x.en.is_empty() && !x.vi.is_empty() && !x.ex.is_empty()));
+        // Không trùng từ.
+        let mut keys: Vec<String> = w.iter().map(|x| x.en.to_lowercase()).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), w.len());
     }
 
     #[test]
     fn parse_variants() {
         let w = parse(
-            "\u{feff}# x\nhello | xin chào\nbad line\n hi|chào|Hi there! | extra \nHello | trùng\n",
+            "\u{feff}# x\nhello | xin chào\nbad line\n hi|chào|Hi there! | /hai/ (excl.) \nHello | trùng\n",
         );
         assert_eq!(w.len(), 2);
         assert_eq!(w[0].ex, "");
-        assert_eq!(w[1].ex, "Hi there! | extra");
-        assert_eq!(w[1].card(), "hi = chào\nHi there! | extra");
+        assert_eq!(w[0].card(), "hello = xin chào");
+        assert_eq!(w[1].ex, "Hi there!");
+        assert_eq!(w[1].extra, "/hai/ (excl.)");
+        assert_eq!(w[1].card(), "hi /hai/ (excl.) = chào\nHi there!");
     }
 
     #[test]

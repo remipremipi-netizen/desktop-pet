@@ -23,8 +23,9 @@ Không cần quyền admin. Có 2 cách dùng:
   + Học một từ mới: con vật giơ thẻ từ (từ = nghĩa + câu ví dụ).
   + Đố vui: chọn 1 trong 4 đáp án; đúng 3 lần liên tiếp là thuộc từ đó.
   + Tự dạy / ôn từ mỗi 10-60 phút (mặc định 30 phút, tắt được).
+  + Có sẵn 3000 từ thông dụng nhất, mỗi từ kèm phiên âm và câu ví dụ.
   + Tự thêm từ: Học tiếng Anh > Sửa danh sách từ. Mỗi dòng dạng:
-      goal | mục tiêu | My goal is to learn 5 words a day.
+      goal | mục tiêu | My goal is to learn 5 words a day. | /goul/ (n.)
 - Icon ở khay hệ thống (góc phải taskbar): thêm con, ẩn/hiện, Pomodoro,
   nhắc nghỉ ngơi, lịch nhắc, học tiếng Anh, thời tiết, báo pin/mạng,
   bong bóng chat, màu sắc, kích thước,
