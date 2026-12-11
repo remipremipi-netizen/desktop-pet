@@ -178,18 +178,14 @@ impl Canvas {
         if span.abs() < 1e-3 {
             return;
         }
+        // Chuẩn hoá góc đầu về [0, 2π) một lần (góc truyền vào có thể tăng theo thời gian).
+        let a0 = a0.rem_euclid(std::f32::consts::TAU);
+        let mid = a0 + span / 2.0;
         self.fill(cx - o, cy - o, cx + o, cy + o, c, a, glow, |px, py| {
             let (dx, dy) = (px - cx, py - cy);
             let d = (dx * dx + dy * dy).sqrt();
-            let mut ang = dy.atan2(dx);
-            // Đưa góc về gần khoảng [a0, a1].
-            let mid = a0 + span / 2.0;
-            while ang - mid > std::f32::consts::PI {
-                ang -= std::f32::consts::TAU;
-            }
-            while ang - mid < -std::f32::consts::PI {
-                ang += std::f32::consts::TAU;
-            }
+            // Đưa góc về khoảng [mid - π, mid + π) bằng một phép tính, không lặp.
+            let ang = mid + (dy.atan2(dx) - mid + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
             let t = (ang - a0) / span;
             if !(0.0..=1.0).contains(&t) {
                 return 0.0;

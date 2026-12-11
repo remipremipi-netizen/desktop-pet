@@ -76,6 +76,8 @@ struct App {
     /// Cửa sổ đang bị rung: (hwnd, vị trí gốc, khung đã chạy, biên độ px).
     shakes: Vec<(HWND, RECT, i32, f32)>,
     jolt_on: bool,
+    /// Lần cập nhật tới phải đẩy cả cửa sổ (mới hiện / đổi kích thước).
+    full_next: bool,
     last_rect: Option<(i32, i32, i32, i32)>,
     last: std::time::Instant,
     acc: f64,
@@ -113,6 +115,7 @@ impl App {
         let hu = self.hu();
         self.duel.resize(w as f32, h as f32, hu);
         self.last_rect = None;
+        self.full_next = true;
     }
 
     unsafe fn apply_visibility(&mut self) {
@@ -120,8 +123,9 @@ impl App {
         if show != self.shown {
             self.shown = show;
             if !show {
+                // Giữ last_rect: lần hiện lại sẽ xoá nốt hình cũ trong bộ đệm.
                 ShowWindow(self.stage, SW_HIDE);
-                self.last_rect = None;
+                self.full_next = true;
             }
         }
     }
@@ -266,26 +270,21 @@ impl App {
         }
     }
 
-    /// Vẽ rồi đẩy đúng vùng có hình lên cửa sổ layered.
+    /// Vẽ rồi đẩy lên cửa sổ layered. Cửa sổ giữ nguyên kích thước toàn vùng làm việc
+    /// (không đổi cỡ mỗi khung - việc đổi cỡ liên tục làm DWM cấp lại bộ đệm và gây giật);
+    /// chỉ báo cho DWM phần bẩn (vùng có hình lần này hợp với lần trước).
     fn present(&mut self) {
         self.cv.clear();
         self.duel.render(&mut self.cv);
-        let Some((x0, y0, x1, y1)) = self.cv.dirty else {
-            if self.last_rect.is_some() {
-                unsafe { ShowWindow(self.stage, SW_HIDE) };
-                self.last_rect = None;
-            }
+        let w = self.cv.w;
+        let cur = self.cv.dirty;
+        let Some((cx0, cy0, cx1, cy1)) = (match (cur, self.last_rect) {
+            (Some((a, b, c, d)), Some((e, f, g, h))) => Some((a.min(e), b.min(f), c.max(g), d.max(h))),
+            (Some(r), None) | (None, Some(r)) => Some(r),
+            (None, None) => None,
+        }) else {
             return;
         };
-        let w = self.cv.w;
-        // Chép vùng bẩn của lần này và lần trước sang DIB (lần trước để xoá vết cũ).
-        let (mut cx0, mut cy0, mut cx1, mut cy1) = (x0, y0, x1, y1);
-        if let Some((a, b, c, d)) = self.last_rect {
-            cx0 = cx0.min(a);
-            cy0 = cy0.min(b);
-            cx1 = cx1.max(c);
-            cy1 = cy1.max(d);
-        }
         unsafe {
             let n = (self.cv.w * self.cv.h) as usize;
             let dst = std::slice::from_raw_parts_mut(self.bits, n);
@@ -294,17 +293,42 @@ impl App {
                 let (a, b) = (r + cx0 as usize, r + cx1 as usize);
                 dst[a..b].copy_from_slice(&self.cv.px[a..b]);
             }
-            let pos = POINT { x: self.area.left + x0, y: self.area.top + y0 };
-            let size = SIZE { cx: x1 - x0, cy: y1 - y0 };
-            let src = POINT { x: x0, y: y0 };
+            if cur.is_none() {
+                // Không còn gì để vẽ: bộ đệm đã sạch, ẩn cửa sổ.
+                ShowWindow(self.stage, SW_HIDE);
+                self.last_rect = None;
+                self.full_next = true;
+                return;
+            }
+            let pos = POINT { x: self.area.left, y: self.area.top };
+            let size = SIZE { cx: self.cv.w, cy: self.cv.h };
+            let src = POINT { x: 0, y: 0 };
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-            UpdateLayeredWindow(self.stage, null_mut(), &pos, &size, self.dc, &src, 0, &blend, ULW_ALPHA);
-            if self.last_rect.is_none() {
+            let dirty = RECT { left: cx0, top: cy0, right: cx1, bottom: cy1 };
+            let info = UPDATELAYEREDWINDOWINFO {
+                cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                hdcDst: null_mut(),
+                pptDst: &pos,
+                psize: &size,
+                hdcSrc: self.dc,
+                pptSrc: &src,
+                crKey: 0,
+                pblend: &blend,
+                dwFlags: ULW_ALPHA,
+                prcDirty: if self.full_next { std::ptr::null() } else { &dirty },
+            };
+            if UpdateLayeredWindowIndirect(self.stage, &info) == 0 && !self.full_next {
+                // Lỡ lệch kích thước (đổi độ phân giải...): cập nhật cả cửa sổ.
+                let info = UPDATELAYEREDWINDOWINFO { prcDirty: std::ptr::null(), ..info };
+                UpdateLayeredWindowIndirect(self.stage, &info);
+            }
+            if self.full_next {
                 ShowWindow(self.stage, SW_SHOWNOACTIVATE);
                 SetWindowPos(self.stage, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
+            self.full_next = false;
         }
-        self.last_rect = Some((x0, y0, x1, y1));
+        self.last_rect = cur;
     }
 
     fn to_arena(&self, p: POINT) -> (f32, f32) {
@@ -705,6 +729,7 @@ fn main() {
             menu_target: None,
             shakes: Vec::new(),
             jolt_on: true,
+            full_next: true,
             last_rect: None,
             last: std::time::Instant::now(),
             acc: 0.0,

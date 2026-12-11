@@ -657,6 +657,7 @@ enum PK {
     Crow,
 }
 
+#[derive(Clone)]
 struct Proj {
     k: PK,
     x: f32,
@@ -690,6 +691,7 @@ struct Ghost {
     col: Rgb,
 }
 
+#[derive(Clone)]
 enum FxK {
     Spark { r: f32, col: Rgb, ang: f32 },
     Dust { r: f32, vx: f32 },
@@ -717,6 +719,7 @@ enum FxK {
     Enso { r: f32, a0: f32, col: Rgb },
 }
 
+#[derive(Clone)]
 struct Fx {
     k: FxK,
     x: f32,
@@ -3450,6 +3453,34 @@ impl Duel {
         if lost > 0.0 {
             self.st_dmg[src.map_or(NSK - 1, sk_idx)] += lost;
         }
+        // Tia nổ mang màu hệ của chiêu khi trúng.
+        if ok {
+            if let Some(sk) = src {
+                let hu = self.hu;
+                let col = sk_col(sk);
+                let (r1, r2) = (self.rnd(), self.rnd());
+                let big = if heavy { 0.8 } else { 0.5 };
+                self.fx.push(fx(FxK::Ring { r: hu * big, col }, at.0, at.1, 12));
+                let n = if heavy { 8 } else { 4 };
+                for q in 0..n {
+                    let a = q as f32 / n as f32 * std::f32::consts::TAU + r1;
+                    let sp = hu * (0.04 + 0.03 * r2);
+                    self.fx.push(fx(FxK::Shard { vx: a.cos() * sp, vy: a.sin() * sp - hu * 0.02, col }, at.0, at.1, 16));
+                }
+                match sk {
+                    Sk::Fireball | Sk::Dragon | Sk::Meteor => {
+                        for q in 0..5 {
+                            self.fx.push(fx(FxK::Ember { vx: (q as f32 - 2.0) * hu * 0.008, vy: -hu * (0.03 + 0.01 * q as f32), col: 0xFFB347 }, at.0, at.1, 22));
+                        }
+                    }
+                    Sk::Lightning | Sk::SkyBolt => {
+                        self.fx.push(fx(FxK::Bolt { len: hu * 0.7, seed: (r2 * 1e6) as u32 }, at.0, at.1, 8));
+                    }
+                    Sk::InkDive | Sk::Crows | Sk::Seal => self.ink_burst(at, dir, 5, 0.7, SCARF[a]),
+                    _ => {}
+                }
+            }
+        }
         // Rung cửa sổ mà võ sĩ đang đứng khi trúng đòn nặng.
         if ok && (heavy || self.f[d].ko) {
             let k = if self.f[d].ko { 1.6 } else if lost >= HP * 0.05 { 1.0 } else { 0.6 };
@@ -4436,6 +4467,55 @@ impl Duel {
         (self.f[0].b.x + self.f[1].b.x) / 2.0
     }
 
+    /// Đo thời gian vẽ từng phần (để tìm khung vẽ chậm).
+    #[allow(dead_code)]
+    pub fn prof_parts(&self, cv: &mut Canvas) -> String {
+        let mut out = Vec::new();
+        for (k, e) in self.fx.iter().enumerate() {
+            let t = std::time::Instant::now();
+            draw_fx(cv, e, self.hu);
+            out.push((t.elapsed().as_secs_f64() * 1000.0, format!("fx{} {}", k, match &e.k { FxK::Ink { .. } => "Ink", FxK::Log { .. } => "Log", FxK::Smoke { .. } => "Smoke", FxK::Dust { .. } => "Dust", FxK::Shard { .. } => "Shard", _ => "?" })));
+        }
+        for i in 0..2 {
+            let t = std::time::Instant::now();
+            self.draw_fighter(cv, i);
+            out.push((t.elapsed().as_secs_f64() * 1000.0, format!("fighter{}", i)));
+            let t = std::time::Instant::now();
+            self.draw_bars(cv, i);
+            out.push((t.elapsed().as_secs_f64() * 1000.0, format!("bars{}", i)));
+        }
+        for p in &self.proj {
+            let t = std::time::Instant::now();
+            draw_proj(cv, p, self.hu);
+            out.push((t.elapsed().as_secs_f64() * 1000.0, format!("proj{}", p.k as u8)));
+        }
+        out.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        out.iter().take(4).map(|(t, n)| format!("{n}:{t:.1}")).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Liệt kê hiệu ứng / đạn đang có (để tìm khung vẽ chậm).
+    #[allow(dead_code)]
+    pub fn census(&self) -> String {
+        let mut m: std::collections::BTreeMap<String, usize> = Default::default();
+        for e in &self.fx {
+            let n = format!("{:?}", std::mem::discriminant(&e.k));
+            let name = match &e.k {
+                FxK::Spark { .. } => "Spark", FxK::Dust { .. } => "Dust", FxK::Smoke { .. } => "Smoke", FxK::Ring { .. } => "Ring",
+                FxK::Log { .. } => "Log", FxK::Bolt { .. } => "Bolt", FxK::Ember { .. } => "Ember", FxK::Rock { .. } => "Rock",
+                FxK::Speed { .. } => "Speed", FxK::Fist { .. } => "Fist", FxK::Star { .. } => "Star", FxK::Shard { .. } => "Shard",
+                FxK::Burst { .. } => "Burst", FxK::Ink { .. } => "Ink", FxK::Brush { .. } => "Brush", FxK::Glass { .. } => "Glass", FxK::Enso { .. } => "Enso",
+            };
+            let _ = n;
+            *m.entry(name.to_string()).or_default() += 1;
+        }
+        for p in &self.proj {
+            *m.entry(format!("P{}", p.k as u8)).or_default() += 1;
+        }
+        let bb: Vec<String> = (0..2).map(|i| { let f = &self.f[i]; let (x0, y0, x1, y1) = f.b.bbox(self.hu); format!("bb({:.0},{:.0},{:.0},{:.0}) fr{} fl{:.2} sh{} ar{} t{} trail{:?} wt{} buff{} link{}", x0, y0, x1, y1, f.frozen, f.flash, f.shield, f.armor, f.t, f.trail.iter().map(|p| (p.0 as i32, p.1 as i32)).collect::<Vec<_>>(), f.wtrail.len(), f.buff, f.link.is_some()) }).collect();
+        let ink: Vec<String> = self.fx.iter().filter_map(|e| if let FxK::Ink { vx, vy, r, land, .. } = &e.k { Some(format!("({:.0},{:.0} v{:.0},{:.0} r{:.1} {})", e.x, e.y, vx, vy, r, land)) } else { None }).take(4).collect();
+        format!("{:?} dom={} sk=[{:?} {:?}] st=[{:?} {:?}] {:?} {:?}", m, self.dom.is_some(), self.f[0].sk, self.f[1].sk, self.f[0].st, self.f[1].st, bb, ink)
+    }
+
     #[allow(dead_code)]
     pub fn center_y(&self) -> f32 {
         (self.f[0].b.y + self.f[1].b.y) / 2.0
@@ -4503,7 +4583,7 @@ impl Duel {
         }
         for e in &self.fx {
             if matches!(e.k, FxK::Dust { .. } | FxK::Speed { .. } | FxK::Enso { .. } | FxK::Ink { land: true, .. }) {
-                draw_fx(cv, e, hu);
+                draw_fx(cv, &self.lag_fx(e), hu);
             }
         }
         for g in &self.ghosts {
@@ -4518,7 +4598,7 @@ impl Duel {
             }
         }
         for p in self.proj.iter().filter(|p| p.k == PK::Hole) {
-            draw_proj(cv, p, hu);
+            draw_proj(cv, &self.lag_proj(p), hu);
         }
         // Bóng đổ dưới chân: nhỏ và nhạt dần khi bay cao.
         for i in 0..2 {
@@ -4534,11 +4614,11 @@ impl Duel {
             self.draw_fighter(cv, i);
         }
         for p in self.proj.iter().filter(|p| p.k != PK::Hole) {
-            draw_proj(cv, p, hu);
+            draw_proj(cv, &self.lag_proj(p), hu);
         }
         for e in &self.fx {
             if !matches!(e.k, FxK::Dust { .. } | FxK::Speed { .. } | FxK::Enso { .. } | FxK::Ink { land: true, .. }) {
-                draw_fx(cv, e, hu);
+                draw_fx(cv, &self.lag_fx(e), hu);
             }
         }
         cv.shake = (0.0, 0.0);
@@ -4551,6 +4631,44 @@ impl Duel {
             let (x0, y0, x1, y1) = f.b.bbox(hu);
             cv.hit_area(x0, y0, x1, y1);
         }
+    }
+
+    /// Phần còn thiếu tới bước mô phỏng kế khi quay chậm (0 = không quay chậm).
+    fn lag(&self) -> f32 {
+        if self.slow > 0 {
+            (1.0 - self.slow_acc).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Đạn lùi lại theo vận tốc cho khớp khung đang nội suy, để quay chậm không bị giật.
+    fn lag_proj<'a>(&self, p: &'a Proj) -> std::borrow::Cow<'a, Proj> {
+        let l = self.lag();
+        if l <= 0.0 || p.delay > 0 || matches!(p.k, PK::Hole | PK::Pillar | PK::Spike | PK::Strike | PK::Hand) {
+            return std::borrow::Cow::Borrowed(p);
+        }
+        let mut q = p.clone();
+        q.x -= p.vx * l;
+        q.y -= p.vy * l;
+        std::borrow::Cow::Owned(q)
+    }
+
+    fn lag_fx<'a>(&self, e: &'a Fx) -> std::borrow::Cow<'a, Fx> {
+        let l = self.lag();
+        let v = match &e.k {
+            FxK::Shard { vx, vy, .. } | FxK::Ember { vx, vy, .. } | FxK::Rock { vx, vy, .. } => (*vx, *vy),
+            FxK::Ink { vx, vy, land: false, .. } => (*vx, *vy),
+            FxK::Dust { vx, .. } => (*vx, 0.0),
+            _ => return std::borrow::Cow::Borrowed(e),
+        };
+        if l <= 0.0 {
+            return std::borrow::Cow::Borrowed(e);
+        }
+        let mut q = e.clone();
+        q.x -= v.0 * l;
+        q.y -= v.1 * l;
+        std::borrow::Cow::Owned(q)
     }
 
     /// Dáng để vẽ: khi quay chậm thì nội suy giữa hai bước mô phỏng cho mượt.
@@ -4629,7 +4747,7 @@ impl Duel {
         if f.st == St::Skill && f.t < 14 && !hidden {
             let k = f.t as f32 / 14.0;
             let (cx, cy) = (bd.x, bd.y - hu * 0.5);
-            let col = mix(SCARF[i], 0xFFFFFF, 0.35);
+            let col = mix(sk_col(f.sk), SCARF[i], 0.3);
             cv.glow_disc(cx, cy, hu * 0.75, col, 0.3 * (1.0 - k));
             cv.ring(cx, cy, hu * (1.1 - 0.7 * k), (hu * 0.014).max(1.0), col, 0.15 + 0.7 * (1.0 - k), true);
             for n in 0..6 {
@@ -4762,6 +4880,18 @@ impl Duel {
                 cv.tri((t0.0 + ux * s, t0.1 + uy * s), (t0.0 - uy * s * 0.4, t0.1 + ux * s * 0.4), (t0.0 + uy * s * 0.4, t0.1 - ux * s * 0.4), INK, 1.0);
             }
         }
+        // Vệt tốc độ khi lao nhanh.
+        if bd.vx.abs() > 0.15 * hu && !hidden && f.st != St::Down {
+            let dir = sgn(bd.vx);
+            let k = ((bd.vx.abs() - 0.15 * hu) / (0.12 * hu)).min(1.0);
+            for (q, hy) in [0.3f32, 0.55, 0.8].iter().enumerate() {
+                let len = hu * (0.45 + 0.25 * ((q as u64 * 7 + self.tick / 2) % 3) as f32);
+                let x0 = bd.x - dir * hu * 0.25;
+                let y = bd.y - hu * hy;
+                cv.line(x0, y, x0 - dir * len, y, (hu * 0.012).max(1.0) + 0.8, 0x2A2E36, 0.25 * k);
+                cv.line(x0, y, x0 - dir * len, y, (hu * 0.012).max(1.0), 0xF4F7FB, 0.75 * k);
+            }
+        }
         // Năng lượng tụ trên tay.
         if f.st == St::Skill && f.charge > 0.0 {
             let (pl, j) = bd.place(hu);
@@ -4866,7 +4996,24 @@ impl Duel {
                     let nk = pl.pt(j.neck);
                     cv.glow_disc(nk.0, nk.1, hu * 0.4 * c, 0xFFFFFF, 0.5 * c);
                 }
-                _ => {}
+                Sk::Seal => {
+                    // Mực tụ ở đầu bút: giọt mực hội tụ thành viên mực đen bóng.
+                    let rr = hu * 0.1 * c.max(0.3);
+                    for q in 0..5 {
+                        let a = q as f32 * 1.256 + self.tick as f32 * 0.3;
+                        let d = hu * 0.45 * (1.0 - c);
+                        cv.disc(hand.0 + a.cos() * d, hand.1 + a.sin() * d, (hu * 0.025).max(1.0), INK, 0.9);
+                    }
+                    cv.disc(hand.0, hand.1, rr + (hu * 0.015).max(1.0), RIM, 0.8);
+                    cv.disc(hand.0, hand.1, rr, INK, 1.0);
+                    cv.disc(hand.0 - rr * 0.3, hand.1 - rr * 0.3, rr * 0.25, 0xFFFFFF, 0.7);
+                }
+                _ => {
+                    // Mặc định: quả cầu màu hệ chiêu trên tay.
+                    let col = sk_col(f.sk);
+                    cv.glow_disc(hand.0, hand.1, hu * 0.28 * c, col, 0.8);
+                    cv.disc(hand.0, hand.1, hu * 0.04 * c, mix(col, 0xFFFFFF, 0.6), 1.0);
+                }
             }
         }
     }
@@ -5712,7 +5859,51 @@ fn draw_body(cv: &mut Canvas, b: &Body, h: f32, scarf: Rgb, flash: f32, alpha: f
     }
 }
 
+/// Màu hệ của chiêu: dùng cho vòng tụ chiêu, quả cầu năng lượng và tia nổ khi trúng.
+fn sk_col(s: Sk) -> Rgb {
+    match s {
+        Sk::Fireball | Sk::Dragon | Sk::Meteor => 0xFF7A1A,
+        Sk::Quake | Sk::Fissure | Sk::Pillar | Sk::Grab => 0xD9A55B,
+        Sk::IceSpikes | Sk::Freeze => 0x9FE4FF,
+        Sk::Lightning | Sk::SkyBolt => 0x8FD0FF,
+        Sk::Flash | Sk::Blink | Sk::Iai | Sk::SwordRain | Sk::Arms => 0xEEF3FF,
+        Sk::Tide | Sk::Wave => 0x3FD8E8,
+        Sk::Tornado | Sk::Blades | Sk::Heli | Sk::Dome | Sk::Boomer => 0xD8FFEE,
+        Sk::Hole | Sk::Domain | Sk::Vanish | Sk::Clone | Sk::Chains => 0xA67CFF,
+        Sk::InkDive | Sk::Crows | Sk::Seal => 0xC9D2E0,
+        Sk::Drain => 0x7CFFB2,
+        Sk::Sphere | Sk::Beam | Sk::Blasts | Sk::Shuriken => 0x5FB8FF,
+        Sk::Shield => 0x7FE8FF,
+        Sk::Armor | Sk::Shoulder | Sk::Hand => 0xFFC830,
+        _ => 0xFFB347,
+    }
+}
+
+/// Màu vệt sáng sau đạn bay (None = không vẽ vệt).
+fn proj_col(p: &Proj) -> Option<Rgb> {
+    match p.k {
+        PK::Star | PK::Boomer => Some(0xDDE6F2),
+        PK::Fire | PK::Dragon => Some(0xFF7A1A),
+        PK::Wave => Some(0xBFE6FF),
+        PK::Orb => Some(mix(SCARF[p.owner], 0xFFFFFF, 0.3)),
+        PK::Ice => Some(0x9FE4FF),
+        PK::Sword => Some(0xEEF3FF),
+        PK::Crow => Some(0x8A94A6),
+        _ => None,
+    }
+}
+
 fn draw_proj(cv: &mut Canvas, p: &Proj, hu: f32) {
+    // Vệt sáng mềm phía sau đạn đang bay.
+    if let Some(col) = proj_col(p) {
+        let sp = (p.vx * p.vx + p.vy * p.vy).sqrt();
+        if sp > 0.03 * hu && p.delay == 0 {
+            let k = (sp / (0.2 * hu)).min(1.0);
+            let (tx, ty) = (p.x - p.vx * 7.0, p.y - p.vy * 7.0);
+            cv.glow_line(tx, ty, p.x, p.y, (p.size * 0.45).max(hu * 0.05), col, 0.45 * k);
+            cv.line((tx + p.x) * 0.5, (ty + p.y) * 0.5, p.x, p.y, (p.size * 0.08).max(0.8), mix(col, 0xFFFFFF, 0.5), 0.5 * k);
+        }
+    }
     match p.k {
         PK::Star => {
             let s = p.size;
