@@ -22,7 +22,10 @@ Không cần quyền admin. Có 2 cách dùng:
 - Học tiếng Anh: chuột phải con vật > Học tiếng Anh.
   + Học một từ mới: con vật giơ thẻ từ (từ = nghĩa + câu ví dụ).
   + Đố vui: chọn 1 trong 4 đáp án; đúng 3 lần liên tiếp là thuộc từ đó.
-  + Tự dạy / ôn từ mỗi 10-60 phút (mặc định 30 phút, tắt được).
+  + Tự dạy / ôn từ mỗi 1-60 phút (mặc định 5 phút, tắt được).
+  + Từ chọn ngẫu nhiên, không lặp lại từ đã học trong ngày.
+  + Từ đã học hôm nay: xem trong menu hoặc mở cả danh sách;
+    sang ngày mới danh sách tự xoá.
   + Có sẵn 3000 từ thông dụng nhất, mỗi từ kèm phiên âm và câu ví dụ.
   + Tự thêm từ: Học tiếng Anh > Sửa danh sách từ. Mỗi dòng dạng:
       goal | mục tiêu | My goal is to learn 5 words a day. | /goul/ (n.)
